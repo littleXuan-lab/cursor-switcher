@@ -20,6 +20,10 @@ from typing import Dict, List, Optional, Tuple
 PET_DIR = Path(__file__).resolve().parent / "desktop_pet"
 PET_SCRIPT = PET_DIR / "desktop_pet.pyw"
 PET_CONFIG = PET_DIR / "config.json"
+QIANXIAO_DIR = PET_DIR.parent / "qianxiao_pet"
+QIANXIAO_SCRIPT = QIANXIAO_DIR / "qianxiao_desktop_pet.pyw"
+QIANXIAO_OUTFITS = (("粉绒大衣", 2041), ("圣诞雪晶", 2042), ("莓果女仆", 2043))
+QIANXIAO_SAKURA = 2031
 
 WND_CLASS = "CursorSwitcherDesktopPetWndClass"
 WM_CLOSE = 0x0010
@@ -120,7 +124,7 @@ TOGGLES: List[Tuple[str, str, int]] = [
 THEME_COMBOS: List[Dict[str, object]] = [
     {
         "name": "❄ 冰晶初雪套装",
-        "desc": "晴雪动态光标 + 初雪毛衣 + 雪中客冰晶桌台",
+        "desc": "晴雪 · 初雪毛衣 · 冰晶蓝",
         "accent": "#0ea5e9",
         "cursor_id": "builtin_01_qingxue",
         "outfit_cmd": IDM_OUTFIT_CHUXUE,
@@ -128,15 +132,16 @@ THEME_COMBOS: List[Dict[str, object]] = [
     },
     {
         "name": "🌸 樱粉联动套装",
-        "desc": "千筱动态光标 + 桌宠樱粉女仆 + 樱雪桌台",
+        "desc": "千筱 · 粉绒大衣 · 樱雪初晴",
         "accent": "#ec4899",
         "cursor_id": "builtin_02_qianxiao",
-        "outfit_cmd": IDM_OUTFIT_SAKURA_MAID,
-        "skin_cmd": IDM_SKIN_SAKURA,
+        "pet": "qianxiao",
+        "outfit_cmd": QIANXIAO_OUTFITS[0][1],
+        "skin_cmd": QIANXIAO_SAKURA,
     },
     {
         "name": "⚡ 极夜赛博套装",
-        "desc": "赛博霓虹光标 + 极夜赛博装 + 极夜霓虹桌台",
+        "desc": "晴雪 · 赛博装 · 极夜霓虹",
         "accent": "#06b6d4",
         "cursor_id": "builtin_cyber_neon",
         "outfit_cmd": IDM_OUTFIT_CYBER,
@@ -144,7 +149,7 @@ THEME_COMBOS: List[Dict[str, object]] = [
     },
     {
         "name": "🍵 森系抹茶套装",
-        "desc": "森系抹茶光标 + 晴湾水手服 + 抹茶拿铁桌台",
+        "desc": "晴雪 · 水手服 · 抹茶拿铁",
         "accent": "#10b981",
         "cursor_id": "builtin_matcha_mint",
         "outfit_cmd": IDM_OUTFIT_QINGWAN,
@@ -152,7 +157,7 @@ THEME_COMBOS: List[Dict[str, object]] = [
     },
     {
         "name": "🖤 暗夜黑金女仆",
-        "desc": "暗夜黑金光标 + 经典女仆装 + 极夜霓虹桌台",
+        "desc": "晴雪 · 女仆装 · 极夜霓虹",
         "accent": "#d97706",
         "cursor_id": "builtin_obsidian_gold",
         "outfit_cmd": IDM_OUTFIT_MAID,
@@ -160,7 +165,7 @@ THEME_COMBOS: List[Dict[str, object]] = [
     },
     {
         "name": "☕ 冬日暖咖套装",
-        "desc": "Bibata 琥珀橙光标 + 朱灯冬袄 + 冬日暖咖桌台",
+        "desc": "晴雪 · 朱灯冬袄 · 暖咖",
         "accent": "#ea580c",
         "cursor_id": "oss_bibata_amber",
         "outfit_cmd": IDM_OUTFIT_ZHUDENG,
@@ -181,6 +186,42 @@ user32.SendMessageTimeoutW.argtypes = [
     ctypes.c_uint, ctypes.c_uint, ctypes.POINTER(ctypes.c_size_t),
 ]
 user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+
+
+def qianxiao_hwnd() -> Optional[int]:
+    return user32.FindWindowW("QianxiaoStandalonePetWndClass", None)
+
+
+def control_qianxiao(*commands: int) -> bool:
+    """Only address Qianxiao. Her skin command IDs differ from Qingxue's."""
+    hwnd = qianxiao_hwnd()
+    if not hwnd:
+        if commands == (IDM_EXIT,):
+            return True
+        if not QIANXIAO_SCRIPT.is_file():
+            return False
+        try:
+            proc = subprocess.Popen(
+                [_resolve_pythonw(), str(QIANXIAO_SCRIPT)], cwd=QIANXIAO_DIR,
+                creationflags=subprocess.CREATE_NO_WINDOW, close_fds=True,
+            )
+        except OSError:
+            return False
+        deadline = time.monotonic() + 6
+        while not hwnd and time.monotonic() < deadline:
+            time.sleep(0.08)
+            hwnd = qianxiao_hwnd()
+            if proc.poll() is not None and not hwnd:
+                return False
+        if not hwnd:
+            return False
+    if not commands:
+        return bool(user32.PostMessageW(hwnd, WM_WAKEUP, 0, 0))
+    result = ctypes.c_size_t()
+    ok = user32.SendMessageTimeoutW(hwnd, WM_PING_BUNDLED, 0, 0, 2, 1500, ctypes.byref(result))
+    if not ok or result.value != 0x5151:
+        return False
+    return all(user32.PostMessageW(hwnd, WM_COMMAND, cmd, 0) for cmd in commands)
 
 
 def is_bundled_pet_responsive(hwnd: Optional[int] = None) -> bool:

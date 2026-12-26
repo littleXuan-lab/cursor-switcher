@@ -10,3 +10,4 @@ build/
 *.spec
 .DS_Store
 Thumbs.db
+qianxiao_pet/config.json
