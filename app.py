@@ -1,0 +1,952 @@
+"""
+一键更换鼠标样式 · Windows 桌面端程序
+无需重启资源管理器，点击卡片即可实时切换整套 Windows 鼠标光标样式。
+"""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import subprocess
+import sys
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, simpledialog, ttk
+from typing import Dict, List, Optional
+
+from PIL import Image, ImageTk
+
+import cursor_engine as ce
+from theme_generator import ensure_builtin_themes
+
+APP_DIR = Path(__file__).resolve().parent
+THEMES_DIR = APP_DIR / "themes"
+BACKUP_FILE = APP_DIR / "backup" / "original_cursors.json"
+
+# 现代浅色配色体系（Slate + Indigo）
+BG_APP = "#f4f6fb"
+BG_SURFACE = "#ffffff"
+BG_SUBTLE = "#eef2f8"
+BORDER_COLOR = "#dde3ee"
+BORDER_ACTIVE = "#4f46e5"
+TEXT_PRIMARY = "#0f172a"
+TEXT_SECONDARY = "#475569"
+TEXT_MUTED = "#64748b"
+PRIMARY = "#4f46e5"
+PRIMARY_HOVER = "#4338ca"
+SUCCESS = "#10b981"
+SUCCESS_BG = "#ecfdf5"
+DANGER = "#ef4444"
+
+FONT_FAMILY = "Microsoft YaHei UI"
+
+
+def enable_hidpi() -> None:
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
+class CursorSwitcherApp(tk.Tk):
+    def __init__(self) -> None:
+        super().__init__()
+        self.title("一键更换鼠标样式 · Cursor Switcher")
+        self.geometry("1260x820")
+        self.minsize(1080, 720)
+        self.configure(bg=BG_APP)
+
+        # 首次启动自动生成内置 6 套原创主题 + 备份用户原始鼠标配置
+        ensure_builtin_themes(THEMES_DIR)
+        ensure_backup_ok = ce.ensure_initial_backup(BACKUP_FILE)
+        _ = ensure_backup_ok
+
+        self.themes: List[ce.CursorTheme] = []
+        self.filtered_themes: List[ce.CursorTheme] = []
+        self.selected_theme: Optional[ce.CursorTheme] = None
+        self.active_theme_id: Optional[str] = None
+        self.current_category: str = "all"
+        self.current_size_px: int = 32
+
+        # 缓存 PhotoImage 避免被 GC 回收
+        self._photo_cache: Dict[str, ImageTk.PhotoImage] = {}
+        self._card_widgets: Dict[str, tk.Frame] = {}
+
+        self._setup_window_icon()
+        self._setup_styles()
+        self._build_ui()
+        self._reload_themes(select_first=True)
+        self._sync_system_state()
+
+    def _setup_window_icon(self) -> None:
+        try:
+            # 使用内置赛博霓虹箭头作为窗口图标
+            arrow_cur = THEMES_DIR / "builtin_cyber_neon" / "Arrow.cur"
+            if arrow_cur.exists():
+                im = ce.load_cursor_preview(str(arrow_cur), size=32)
+                if im:
+                    self._icon_photo = ImageTk.PhotoImage(im)
+                    self.iconphoto(True, self._icon_photo)
+        except Exception:
+            pass
+
+    def _setup_styles(self) -> None:
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure(
+            "Vertical.TScrollbar",
+            background="#cbd5e1",
+            troughcolor=BG_APP,
+            borderwidth=0,
+            arrowsize=12,
+        )
+
+    def _get_cursor_photo(self, path: str, size: int = 34) -> Optional[ImageTk.PhotoImage]:
+        if not path:
+            return None
+        key = f"{path}|{size}"
+        if key in self._photo_cache:
+            return self._photo_cache[key]
+        im = ce.load_cursor_preview(path, size=size)
+        if im is None:
+            return None
+        photo = ImageTk.PhotoImage(im)
+        self._photo_cache[key] = photo
+        return photo
+
+    # ==========================================================================
+    # UI 布局构建
+    # ==========================================================================
+
+    def _build_ui(self) -> None:
+        # 1. 顶部栏（自适应高度，兼容 125% / 150% HiDPI 缩放）
+        header = tk.Frame(self, bg=BG_SURFACE)
+        header.pack(fill="x", side="top")
+
+        tk.Frame(self, bg=BORDER_COLOR, height=1).pack(fill="x", side="top")
+
+        left_box = tk.Frame(header, bg=BG_SURFACE)
+        left_box.pack(side="left", padx=(20, 10), pady=12)
+
+        title_row = tk.Frame(left_box, bg=BG_SURFACE)
+        title_row.pack(anchor="w")
+        tk.Label(
+            title_row,
+            text="一键更换鼠标样式",
+            font=(FONT_FAMILY, 14, "bold"),
+            fg=TEXT_PRIMARY,
+            bg=BG_SURFACE,
+        ).pack(side="left")
+
+        self.active_badge = tk.Label(
+            title_row,
+            text="当前：读取中...",
+            font=(FONT_FAMILY, 9),
+            fg=PRIMARY,
+            bg="#eef2ff",
+            padx=9,
+            pady=2,
+        )
+        self.active_badge.pack(side="left", padx=(10, 0))
+
+        tk.Label(
+            left_box,
+            text="单击预览全套 15 种光标 · 点「一键应用」或双击卡片立即生效",
+            font=(FONT_FAMILY, 8),
+            fg=TEXT_MUTED,
+            bg=BG_SURFACE,
+        ).pack(anchor="w", pady=(4, 0))
+
+        # 右侧操作按钮组
+        right_box = tk.Frame(header, bg=BG_SURFACE)
+        right_box.pack(side="right", padx=(8, 20), pady=12)
+
+        # 指针尺寸快速切换
+        size_wrap = tk.Frame(right_box, bg=BG_SUBTLE, padx=4, pady=3)
+        size_wrap.pack(side="left", padx=(0, 8))
+        tk.Label(
+            size_wrap,
+            text="尺寸",
+            font=(FONT_FAMILY, 8),
+            fg=TEXT_SECONDARY,
+            bg=BG_SUBTLE,
+            padx=5,
+        ).pack(side="left")
+
+        self._size_btns: Dict[int, tk.Button] = {}
+        for px, lbl in ((32, "标准"), (48, "中号"), (64, "大号")):
+            btn = tk.Button(
+                size_wrap,
+                text=lbl,
+                font=(FONT_FAMILY, 8),
+                relief="flat",
+                bd=0,
+                padx=8,
+                pady=3,
+                cursor="hand2",
+                command=lambda s=px: self._on_change_size(s),
+            )
+            btn.pack(side="left", padx=2)
+            self._size_btns[px] = btn
+
+        # 导入按钮（支持文件夹 / .inf）
+        self.import_btn = tk.Button(
+            right_box,
+            text="+ 导入光标包",
+            font=(FONT_FAMILY, 9, "bold"),
+            bg=PRIMARY,
+            fg="#ffffff",
+            activebackground=PRIMARY_HOVER,
+            activeforeground="#ffffff",
+            relief="flat",
+            bd=0,
+            padx=12,
+            pady=6,
+            cursor="hand2",
+            command=self._show_import_menu,
+        )
+        self.import_btn.pack(side="left", padx=(0, 8))
+
+        # 恢复按钮（Windows 默认 / 原始备份）
+        self.restore_btn = tk.Button(
+            right_box,
+            text="↩ 恢复默认",
+            font=(FONT_FAMILY, 9),
+            bg=BG_SUBTLE,
+            fg=TEXT_PRIMARY,
+            activebackground="#e2e8f0",
+            relief="flat",
+            bd=0,
+            padx=11,
+            pady=6,
+            cursor="hand2",
+            command=self._show_restore_menu,
+        )
+        self.restore_btn.pack(side="left")
+
+        # 2. 主内容区（左侧卡片网格 + 右侧详情预览）
+        body = tk.Frame(self, bg=BG_APP)
+        body.pack(fill="both", expand=True)
+
+        # 左侧区域
+        left_pane = tk.Frame(body, bg=BG_APP)
+        left_pane.pack(side="left", fill="both", expand=True, padx=(20, 10), pady=16)
+
+        # 分类筛选栏
+        filter_bar = tk.Frame(left_pane, bg=BG_APP)
+        filter_bar.pack(fill="x", pady=(0, 12))
+
+        self._tab_btns: Dict[str, tk.Button] = {}
+        for cat_key, cat_label in (
+            ("all", "全部主题"),
+            ("builtin", "内置原创"),
+            ("system", "系统自带"),
+            ("custom", "本地导入"),
+        ):
+            b = tk.Button(
+                filter_bar,
+                text=cat_label,
+                font=(FONT_FAMILY, 9),
+                relief="flat",
+                bd=0,
+                padx=12,
+                pady=5,
+                cursor="hand2",
+                command=lambda k=cat_key: self._set_category(k),
+            )
+            b.pack(side="left", padx=(0, 8))
+            self._tab_btns[cat_key] = b
+
+        # 可滚动卡片容器
+        scroll_host = tk.Frame(left_pane, bg=BG_APP)
+        scroll_host.pack(fill="both", expand=True)
+
+        self.canvas = tk.Canvas(scroll_host, bg=BG_APP, highlightthickness=0, bd=0)
+        self.vscroll = ttk.Scrollbar(
+            scroll_host, orient="vertical", command=self.canvas.yview
+        )
+        self.cards_frame = tk.Frame(self.canvas, bg=BG_APP)
+        self._canvas_window = self.canvas.create_window(
+            (0, 0), window=self.cards_frame, anchor="nw"
+        )
+        self.canvas.configure(yscrollcommand=self.vscroll.set)
+
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.vscroll.pack(side="right", fill="y")
+
+        self.cards_frame.bind(
+            "<Configure>",
+            lambda _e: self.canvas.configure(scrollregion=self.canvas.bbox("all")),
+        )
+        self.canvas.bind("<Configure>", self._on_canvas_resize)
+        self.bind_all("<MouseWheel>", self._on_mousewheel)
+
+        # 右侧详情面板
+        self.inspector = tk.Frame(
+            body,
+            bg=BG_SURFACE,
+            width=410,
+            highlightbackground=BORDER_COLOR,
+            highlightthickness=1,
+        )
+        self.inspector.pack(side="right", fill="y", padx=(8, 20), pady=16)
+        self.inspector.pack_propagate(False)
+
+        self._build_inspector()
+
+        # 3. 底部状态栏
+        status_bar = tk.Frame(self, bg=BG_SURFACE, height=34)
+        status_bar.pack(fill="x", side="bottom")
+        status_bar.pack_propagate(False)
+        tk.Frame(self, bg=BORDER_COLOR, height=1).pack(fill="x", side="bottom")
+
+        self.status_label = tk.Label(
+            status_bar,
+            text="就绪 · 已自动备份你原本的鼠标样式，可随时点击右上角「恢复默认」还原。",
+            font=(FONT_FAMILY, 9),
+            fg=TEXT_SECONDARY,
+            bg=BG_SURFACE,
+            anchor="w",
+        )
+        self.status_label.pack(side="left", padx=20, fill="x", expand=True)
+
+        tk.Label(
+            status_bar,
+            text="支持 .cur / .ani / .inf 光标包",
+            font=(FONT_FAMILY, 8),
+            fg=TEXT_MUTED,
+            bg=BG_SURFACE,
+        ).pack(side="right", padx=20)
+
+    def _build_inspector(self) -> None:
+        pad = tk.Frame(self.inspector, bg=BG_SURFACE)
+        pad.pack(fill="both", expand=True, padx=18, pady=16)
+
+        # 标题与简介
+        head_row = tk.Frame(pad, bg=BG_SURFACE)
+        head_row.pack(fill="x")
+        self.insp_title = tk.Label(
+            head_row,
+            text="请选择一个主题",
+            font=(FONT_FAMILY, 13, "bold"),
+            fg=TEXT_PRIMARY,
+            bg=BG_SURFACE,
+        )
+        self.insp_title.pack(side="left")
+
+        self.insp_tag = tk.Label(
+            head_row,
+            text="",
+            font=(FONT_FAMILY, 8),
+            fg=TEXT_SECONDARY,
+            bg=BG_SUBTLE,
+            padx=8,
+            pady=2,
+        )
+        self.insp_tag.pack(side="right")
+
+        self.insp_desc = tk.Label(
+            pad,
+            text="",
+            font=(FONT_FAMILY, 9),
+            fg=TEXT_MUTED,
+            bg=BG_SURFACE,
+            wraplength=310,
+            justify="left",
+            anchor="w",
+        )
+        self.insp_desc.pack(fill="x", pady=(6, 12))
+
+        # 主 CTA：一键应用
+        self.insp_apply_btn = tk.Button(
+            pad,
+            text="⚡ 一键应用此主题",
+            font=(FONT_FAMILY, 10, "bold"),
+            bg=PRIMARY,
+            fg="#ffffff",
+            activebackground=PRIMARY_HOVER,
+            activeforeground="#ffffff",
+            relief="flat",
+            bd=0,
+            pady=9,
+            cursor="hand2",
+            command=self._apply_selected_theme,
+        )
+        self.insp_apply_btn.pack(fill="x", pady=(0, 14))
+
+        # 15 种光标完整预览网格（5列 x 3行，高DPI下完整呈现无遮挡）
+        tk.Label(
+            pad,
+            text="全套 15 种光标预览",
+            font=(FONT_FAMILY, 9, "bold"),
+            fg=TEXT_SECONDARY,
+            bg=BG_SURFACE,
+        ).pack(anchor="w", pady=(0, 6))
+
+        self.grid_stage = tk.Frame(
+            pad,
+            bg=BG_SUBTLE,
+            highlightbackground=BORDER_COLOR,
+            highlightthickness=1,
+            padx=6,
+            pady=8,
+        )
+        self.grid_stage.pack(fill="x")
+
+        short_labels = {
+            "Arrow": "正常",
+            "Help": "帮助",
+            "AppStarting": "后台",
+            "Wait": "忙",
+            "Crosshair": "精确",
+            "IBeam": "文本",
+            "NWPen": "手写",
+            "No": "禁止",
+            "SizeNS": "垂直",
+            "SizeWE": "水平",
+            "SizeNWSE": "斜向1",
+            "SizeNESW": "斜向2",
+            "SizeAll": "移动",
+            "UpArrow": "候选",
+            "Hand": "链接",
+        }
+        self._role_img_labels: Dict[str, tk.Label] = {}
+        self._role_cell_frames: List[tk.Frame] = []
+        for idx, (role, zh_name) in enumerate(ce.CURSOR_ROLES):
+            r, c = divmod(idx, 5)
+            cell = tk.Frame(self.grid_stage, bg=BG_SUBTLE, padx=2, pady=4)
+            cell.grid(row=r, column=c, sticky="nsew", padx=2, pady=3)
+            self.grid_stage.grid_columnconfigure(c, weight=1, uniform="role_col")
+            img_lbl = tk.Label(cell, bg=BG_SUBTLE, width=30, height=30)
+            img_lbl.pack()
+            txt_lbl = tk.Label(
+                cell,
+                text=short_labels.get(role, zh_name),
+                font=(FONT_FAMILY, 8),
+                fg=TEXT_SECONDARY,
+                bg=BG_SUBTLE,
+            )
+            txt_lbl.pack()
+            self._role_img_labels[role] = img_lbl
+            self._role_cell_frames.append(cell)
+
+        # 实时悬停体验区
+        tk.Label(
+            pad,
+            text="实时手感测试区（悬停体验当前生效样式）",
+            font=(FONT_FAMILY, 9, "bold"),
+            fg=TEXT_SECONDARY,
+            bg=BG_SURFACE,
+        ).pack(anchor="w", pady=(14, 6))
+
+        test_row = tk.Frame(pad, bg=BG_SURFACE)
+        test_row.pack(fill="x")
+        for idx, (lbl, cur_name) in enumerate(
+            [
+                ("普通", "arrow"),
+                ("手型", "hand2"),
+                ("文本", "xterm"),
+                ("十字", "crosshair"),
+            ]
+        ):
+            box = tk.Label(
+                test_row,
+                text=lbl,
+                font=(FONT_FAMILY, 9),
+                fg=TEXT_PRIMARY,
+                bg=BG_SUBTLE,
+                highlightbackground=BORDER_COLOR,
+                highlightthickness=1,
+                pady=7,
+                cursor=cur_name,
+            )
+            box.grid(row=0, column=idx, sticky="ew", padx=3)
+            test_row.grid_columnconfigure(idx, weight=1)
+
+        # 底部辅助操作
+        util_row = tk.Frame(pad, bg=BG_SURFACE)
+        util_row.pack(fill="x", side="bottom", pady=(14, 0))
+
+        self.open_folder_btn = tk.Button(
+            util_row,
+            text="📂 打开主题目录",
+            font=(FONT_FAMILY, 8),
+            bg=BG_SUBTLE,
+            fg=TEXT_SECONDARY,
+            relief="flat",
+            bd=0,
+            padx=10,
+            pady=5,
+            cursor="hand2",
+            command=self._open_selected_folder,
+        )
+        self.open_folder_btn.pack(side="left")
+
+        self.delete_btn = tk.Button(
+            util_row,
+            text="🗑 删除导入主题",
+            font=(FONT_FAMILY, 8),
+            bg="#fef2f2",
+            fg=DANGER,
+            relief="flat",
+            bd=0,
+            padx=10,
+            pady=5,
+            cursor="hand2",
+            command=self._delete_selected_theme,
+        )
+        self.delete_btn.pack(side="right")
+
+    # ==========================================================================
+    # 数据加载与卡片渲染
+    # ==========================================================================
+
+    def _reload_themes(self, select_first: bool = False, select_id: Optional[str] = None) -> None:
+        disk_themes = ce.load_themes_from_dir(THEMES_DIR)
+        builtin = [t for t in disk_themes if t.category == "builtin"]
+        custom = [t for t in disk_themes if t.category == "custom"]
+        system = ce.get_system_themes()
+        self.themes = builtin + custom + system
+        self._detect_active_theme()
+        self._update_tab_counts()
+        self._render_cards()
+
+        if select_id:
+            for t in self.themes:
+                if t.id == select_id:
+                    self._select_theme(t)
+                    return
+        if select_first and self.filtered_themes:
+            self._select_theme(self.filtered_themes[0])
+        elif self.selected_theme:
+            still = next((t for t in self.themes if t.id == self.selected_theme.id), None)
+            if still:
+                self._select_theme(still)
+            elif self.filtered_themes:
+                self._select_theme(self.filtered_themes[0])
+
+    def _detect_active_theme(self) -> None:
+        cur_state = ce.get_current_cursors()
+        self.current_size_px = int(cur_state.get("cursor_base_size", 32) or 32)
+        cur_arrow = ce.expand_win_path(str(cur_state["cursors"].get("Arrow", ""))).lower()
+        cur_name = str(cur_state.get("scheme_name", "") or "")
+
+        matched: Optional[ce.CursorTheme] = None
+        for t in self.themes:
+            t_arrow = ce.expand_win_path(t.cursors.get("Arrow", "")).lower()
+            if t_arrow and cur_arrow and os.path.normpath(t_arrow) == os.path.normpath(cur_arrow):
+                matched = t
+                break
+        if matched:
+            self.active_theme_id = matched.id
+            self.active_badge.configure(text=f"当前：{matched.name}", fg="#047857", bg=SUCCESS_BG)
+        else:
+            self.active_theme_id = None
+            label = cur_name or "自定义 / 系统样式"
+            self.active_badge.configure(text=f"当前：{label}", fg=PRIMARY, bg="#eef2ff")
+
+        self._refresh_size_buttons()
+
+    def _sync_system_state(self) -> None:
+        self._detect_active_theme()
+        self._refresh_card_highlights()
+
+    def _refresh_size_buttons(self) -> None:
+        nearest = min((32, 48, 64), key=lambda s: abs(s - self.current_size_px))
+        for px, btn in self._size_btns.items():
+            if px == nearest:
+                btn.configure(bg=PRIMARY, fg="#ffffff")
+            else:
+                btn.configure(bg=BG_SUBTLE, fg=TEXT_SECONDARY)
+
+    def _update_tab_counts(self) -> None:
+        counts = {
+            "all": len(self.themes),
+            "builtin": sum(1 for t in self.themes if t.category == "builtin"),
+            "system": sum(1 for t in self.themes if t.category == "system"),
+            "custom": sum(1 for t in self.themes if t.category == "custom"),
+        }
+        labels = {
+            "all": "全部主题",
+            "builtin": "内置原创",
+            "system": "系统自带",
+            "custom": "本地导入",
+        }
+        for key, btn in self._tab_btns.items():
+            btn.configure(text=f"{labels[key]} ({counts[key]})")
+            if key == self.current_category:
+                btn.configure(bg=PRIMARY, fg="#ffffff", font=(FONT_FAMILY, 9, "bold"))
+            else:
+                btn.configure(bg=BG_SURFACE, fg=TEXT_SECONDARY, font=(FONT_FAMILY, 9))
+
+    def _set_category(self, category: str) -> None:
+        self.current_category = category
+        self._update_tab_counts()
+        self._render_cards()
+
+    def _on_canvas_resize(self, event: tk.Event) -> None:
+        self.canvas.itemconfigure(self._canvas_window, width=event.width)
+        # 根据宽度动态调整列数（空间充裕时 3 列，默认 2 列避免卡片拥挤）
+        cols = 3 if event.width >= 960 else 2
+        if getattr(self, "_grid_cols", None) != cols:
+            self._grid_cols = cols
+            self._render_cards()
+
+    def _on_mousewheel(self, event: tk.Event) -> None:
+        # 仅在鼠标位于左侧列表区上方时滚动
+        x, y = self.winfo_pointerxy()
+        widget = self.winfo_containing(x, y)
+        if widget and str(widget).startswith(str(self.canvas)):
+            self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+    def _render_cards(self) -> None:
+        for child in self.cards_frame.winfo_children():
+            child.destroy()
+        self._card_widgets.clear()
+
+        if self.current_category == "all":
+            self.filtered_themes = list(self.themes)
+        else:
+            self.filtered_themes = [
+                t for t in self.themes if t.category == self.current_category
+            ]
+
+        cols = getattr(self, "_grid_cols", 2)
+        for c in range(cols):
+            self.cards_frame.grid_columnconfigure(c, weight=1, uniform="card")
+
+        if not self.filtered_themes:
+            empty = tk.Label(
+                self.cards_frame,
+                text="暂无此分类主题，可点击右上角「+ 导入光标包」添加你的 .cur / .ani / .inf 光标包。",
+                font=(FONT_FAMILY, 10),
+                fg=TEXT_MUTED,
+                bg=BG_APP,
+                pady=60,
+            )
+            empty.grid(row=0, column=0, columnspan=cols, sticky="ew")
+            return
+
+        cat_zh = {"builtin": "内置原创", "system": "系统自带", "custom": "本地导入"}
+
+        for idx, theme in enumerate(self.filtered_themes):
+            r, c = divmod(idx, cols)
+            is_selected = self.selected_theme is not None and self.selected_theme.id == theme.id
+            is_active = self.active_theme_id == theme.id
+
+            card = tk.Frame(
+                self.cards_frame,
+                bg=BG_SURFACE,
+                highlightbackground=BORDER_ACTIVE if is_selected else BORDER_COLOR,
+                highlightthickness=2 if is_selected else 1,
+                cursor="hand2",
+            )
+            card.grid(row=r, column=c, sticky="nsew", padx=7, pady=7)
+            self._card_widgets[theme.id] = card
+
+            # 预览舞台（显示 5 个核心光标）
+            stage = tk.Frame(card, bg=theme.preview_bg, height=74)
+            stage.pack(fill="x", padx=10, pady=(10, 8))
+            stage.pack_propagate(False)
+
+            icons_row = tk.Frame(stage, bg=theme.preview_bg)
+            icons_row.place(relx=0.5, rely=0.5, anchor="center")
+
+            for role in ce.PREVIEW_ROLES:
+                p = theme.cursors.get(role, "")
+                photo = self._get_cursor_photo(p, size=32)
+                if photo:
+                    lbl = tk.Label(icons_row, image=photo, bg=theme.preview_bg)
+                else:
+                    lbl = tk.Label(
+                        icons_row, text="·", font=(FONT_FAMILY, 11),
+                        fg=TEXT_MUTED, bg=theme.preview_bg, width=3
+                    )
+                lbl.pack(side="left", padx=8)
+                self._bind_card_events(lbl, theme)
+
+            # 标题行
+            meta_row = tk.Frame(card, bg=BG_SURFACE)
+            meta_row.pack(fill="x", padx=12)
+
+            name_lbl = tk.Label(
+                meta_row,
+                text=theme.name,
+                font=(FONT_FAMILY, 11, "bold"),
+                fg=TEXT_PRIMARY,
+                bg=BG_SURFACE,
+            )
+            name_lbl.pack(side="left")
+
+            if is_active:
+                badge = tk.Label(
+                    meta_row,
+                    text="✓ 使用中",
+                    font=(FONT_FAMILY, 8, "bold"),
+                    fg="#047857",
+                    bg=SUCCESS_BG,
+                    padx=7,
+                    pady=1,
+                )
+                badge.pack(side="right")
+            else:
+                badge = tk.Label(
+                    meta_row,
+                    text=cat_zh.get(theme.category, "主题"),
+                    font=(FONT_FAMILY, 8),
+                    fg=TEXT_MUTED,
+                    bg=BG_SUBTLE,
+                    padx=7,
+                    pady=1,
+                )
+                badge.pack(side="right")
+
+            desc_lbl = tk.Label(
+                card,
+                text=theme.description or "点击预览完整 15 种光标",
+                font=(FONT_FAMILY, 8),
+                fg=TEXT_MUTED,
+                bg=BG_SURFACE,
+                anchor="w",
+                justify="left",
+                wraplength=300,
+            )
+            desc_lbl.pack(fill="x", padx=12, pady=(4, 10))
+
+            # 底部一键应用按钮
+            btn_row = tk.Frame(card, bg=BG_SURFACE)
+            btn_row.pack(fill="x", padx=12, pady=(0, 12))
+
+            apply_btn = tk.Button(
+                btn_row,
+                text="✓ 当前已应用（再次应用）" if is_active else "一键应用",
+                font=(FONT_FAMILY, 9, "bold" if not is_active else "normal"),
+                bg=SUCCESS_BG if is_active else theme.accent,
+                fg="#047857" if is_active else "#ffffff",
+                activebackground=PRIMARY_HOVER,
+                activeforeground="#ffffff",
+                relief="flat",
+                bd=0,
+                pady=5,
+                cursor="hand2",
+                command=lambda t=theme: self._apply_theme(t),
+            )
+            apply_btn.pack(fill="x")
+
+            for w in (card, stage, icons_row, meta_row, name_lbl, badge, desc_lbl):
+                self._bind_card_events(w, theme)
+
+    def _bind_card_events(self, widget: tk.Widget, theme: ce.CursorTheme) -> None:
+        widget.bind("<Button-1>", lambda _e, t=theme: self._select_theme(t))
+        widget.bind("<Double-Button-1>", lambda _e, t=theme: self._apply_theme(t))
+
+    def _refresh_card_highlights(self) -> None:
+        for tid, card in self._card_widgets.items():
+            is_sel = self.selected_theme is not None and self.selected_theme.id == tid
+            card.configure(
+                highlightbackground=BORDER_ACTIVE if is_sel else BORDER_COLOR,
+                highlightthickness=2 if is_sel else 1,
+            )
+
+    def _select_theme(self, theme: ce.CursorTheme) -> None:
+        self.selected_theme = theme
+        self._refresh_card_highlights()
+
+        cat_zh = {"builtin": "内置原创", "system": "系统自带", "custom": "本地导入"}
+        self.insp_title.configure(text=theme.name)
+        self.insp_tag.configure(text=cat_zh.get(theme.category, "主题"))
+        self.insp_desc.configure(text=theme.description or "")
+        self.insp_apply_btn.configure(bg=theme.accent)
+
+        # 用主题自己的预览底色呈现 15 种光标（深色主题如黑金/赛博霓虹更清晰）
+        stage_bg = theme.preview_bg
+        is_dark_stage = stage_bg.lower() in ("#0f172a", "#1e293b", "#18181b")
+        lbl_fg = "#cbd5e1" if is_dark_stage else TEXT_SECONDARY
+
+        self.grid_stage.configure(bg=stage_bg)
+        for cell in self._role_cell_frames:
+            cell.configure(bg=stage_bg)
+            for child in cell.winfo_children():
+                if isinstance(child, tk.Label):
+                    child.configure(bg=stage_bg)
+                    if child.cget("text"):
+                        child.configure(fg=lbl_fg)
+
+        for role, lbl in self._role_img_labels.items():
+            p = theme.cursors.get(role, "")
+            photo = self._get_cursor_photo(p, size=28)
+            if photo:
+                lbl.configure(image=photo, text="")
+            else:
+                lbl.configure(image="", text="默认", font=(FONT_FAMILY, 8), fg=lbl_fg)
+
+        # 文件夹与删除按钮状态
+        if theme.folder and os.path.isdir(theme.folder):
+            self.open_folder_btn.configure(state="normal")
+        else:
+            self.open_folder_btn.configure(state="disabled")
+
+        if theme.category == "custom":
+            self.delete_btn.configure(state="normal")
+        else:
+            self.delete_btn.configure(state="disabled")
+
+    # ==========================================================================
+    # 核心操作：应用主题 / 改尺寸 / 导入 / 恢复 / 删除
+    # ==========================================================================
+
+    def _apply_theme(self, theme: ce.CursorTheme) -> None:
+        self._select_theme(theme)
+        try:
+            scheme_source = 2 if theme.category == "system" else 1
+            ok = ce.apply_cursor_mapping(
+                cursors=theme.cursors,
+                scheme_name=theme.name,
+                scheme_source=scheme_source,
+            )
+            if ok:
+                self._set_status(f"✅ 已立即应用「{theme.name}」鼠标样式！移动鼠标即可体验。")
+            else:
+                self._set_status(f"⚠️ 已写入「{theme.name}」，但系统广播返回异常，请检查权限。")
+            self._detect_active_theme()
+            self._render_cards()
+        except Exception as exc:
+            messagebox.showerror("应用失败", f"切换鼠标样式时出错：\n{exc}")
+
+    def _apply_selected_theme(self) -> None:
+        if self.selected_theme:
+            self._apply_theme(self.selected_theme)
+
+    def _on_change_size(self, size_px: int) -> None:
+        try:
+            ce.set_cursor_size(size_px)
+            self.current_size_px = size_px
+            self._refresh_size_buttons()
+            label = {32: "标准 (32px)", 48: "中号 (48px)", 64: "大号 (64px)"}.get(
+                size_px, f"{size_px}px"
+            )
+            self._set_status(f"✅ 鼠标指针尺寸已切换为 {label}。")
+        except Exception as exc:
+            messagebox.showerror("设置尺寸失败", str(exc))
+
+    def _show_import_menu(self) -> None:
+        menu = tk.Menu(self, tearoff=0, font=(FONT_FAMILY, 9))
+        menu.add_command(
+            label="📁 从光标文件夹导入（含 .cur / .ani）",
+            command=self._import_from_folder,
+        )
+        menu.add_command(
+            label="📄 从 .inf 安装文件导入（自动识别全套映射）",
+            command=self._import_from_inf,
+        )
+        x = self.import_btn.winfo_rootx()
+        y = self.import_btn.winfo_rooty() + self.import_btn.winfo_height() + 4
+        menu.tk_popup(x, y)
+
+    def _import_from_folder(self) -> None:
+        folder = filedialog.askdirectory(title="选择包含 .cur / .ani 光标文件的文件夹")
+        if not folder:
+            return
+        self._do_import(Path(folder))
+
+    def _import_from_inf(self) -> None:
+        inf = filedialog.askopenfilename(
+            title="选择光标包的 .inf 安装文件",
+            filetypes=[("光标安装信息文件", "*.inf"), ("所有文件", "*.*")],
+        )
+        if not inf:
+            return
+        self._do_import(Path(inf))
+
+    def _do_import(self, path: Path) -> None:
+        default_name = path.parent.name if path.is_file() else path.name
+        name = simpledialog.askstring(
+            "命名新光标主题",
+            "请为导入的鼠标主题取一个名字：",
+            initialvalue=default_name,
+            parent=self,
+        )
+        if name is None:
+            return
+        name = name.strip() or default_name
+        try:
+            new_theme = ce.import_cursor_pack(path, THEMES_DIR, custom_name=name)
+            self.current_category = "all"
+            self._reload_themes(select_id=new_theme.id)
+            self._set_status(f"🎉 已成功导入主题「{new_theme.name}」({new_theme.description})")
+            if messagebox.askyesno(
+                "导入成功",
+                f"已成功导入主题「{new_theme.name}」！\n{new_theme.description}\n\n是否立即一键应用？",
+            ):
+                self._apply_theme(new_theme)
+        except Exception as exc:
+            messagebox.showerror("导入失败", str(exc))
+
+    def _show_restore_menu(self) -> None:
+        menu = tk.Menu(self, tearoff=0, font=(FONT_FAMILY, 9))
+        menu.add_command(
+            label="🔄 恢复为 Windows 默认白色光标（含标准尺寸）",
+            command=self._restore_win_default,
+        )
+        menu.add_command(
+            label="⏪ 恢复首次打开本软件前的原始备份",
+            command=self._restore_initial_backup,
+        )
+        x = self.restore_btn.winfo_rootx()
+        y = self.restore_btn.winfo_rooty() + self.restore_btn.winfo_height() + 4
+        menu.tk_popup(x, y)
+
+    def _restore_win_default(self) -> None:
+        try:
+            ce.restore_windows_default(reset_size=True)
+            self._detect_active_theme()
+            self._render_cards()
+            self._set_status("↩️ 已恢复 Windows 默认白色光标与标准尺寸。")
+        except Exception as exc:
+            messagebox.showerror("恢复失败", str(exc))
+
+    def _restore_initial_backup(self) -> None:
+        try:
+            ce.restore_backup(BACKUP_FILE)
+            self._detect_active_theme()
+            self._render_cards()
+            self._set_status("⏪ 已恢复为你首次启动本软件之前的原始鼠标样式。")
+        except Exception as exc:
+            messagebox.showerror("恢复备份失败", str(exc))
+
+    def _open_selected_folder(self) -> None:
+        if self.selected_theme and self.selected_theme.folder:
+            folder = self.selected_theme.folder
+            if os.path.isdir(folder):
+                subprocess.Popen(["explorer", folder])
+
+    def _delete_selected_theme(self) -> None:
+        t = self.selected_theme
+        if not t or t.category != "custom":
+            return
+        if not messagebox.askyesno(
+            "确认删除", f"确定删除本地导入的主题「{t.name}」吗？\n（仅删除本软件内的副本，不影响你原下载文件夹）"
+        ):
+            return
+        was_active = self.active_theme_id == t.id
+        if ce.delete_custom_theme(t):
+            if was_active:
+                ce.restore_windows_default(reset_size=False)
+            self._reload_themes(select_first=True)
+            self._set_status(f"🗑 已删除导入主题「{t.name}」。")
+
+    def _set_status(self, msg: str) -> None:
+        self.status_label.configure(text=msg)
+
+
+def main() -> None:
+    enable_hidpi()
+    app = CursorSwitcherApp()
+    app.mainloop()
+
+
+if __name__ == "__main__":
+    main()

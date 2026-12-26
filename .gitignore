@@ -1,0 +1,12 @@
+# Local runtime backup & cache
+backup/
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+dist/
+build/
+*.spec
+.DS_Store
+Thumbs.db

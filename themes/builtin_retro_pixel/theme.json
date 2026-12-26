@@ -1,0 +1,25 @@
+{
+  "id": "builtin_retro_pixel",
+  "name": "复古像素",
+  "description": "16-bit 锐利像素风，复古极客又可爱",
+  "category": "builtin",
+  "accent": "#8b5cf6",
+  "preview_bg": "#eef2ff",
+  "cursors": {
+    "Arrow": "Arrow.cur",
+    "Help": "Help.cur",
+    "AppStarting": "AppStarting.cur",
+    "Wait": "Wait.cur",
+    "Crosshair": "Crosshair.cur",
+    "IBeam": "IBeam.cur",
+    "NWPen": "NWPen.cur",
+    "No": "No.cur",
+    "SizeNS": "SizeNS.cur",
+    "SizeWE": "SizeWE.cur",
+    "SizeNWSE": "SizeNWSE.cur",
+    "SizeNESW": "SizeNESW.cur",
+    "SizeAll": "SizeAll.cur",
+    "UpArrow": "UpArrow.cur",
+    "Hand": "Hand.cur"
+  }
+}

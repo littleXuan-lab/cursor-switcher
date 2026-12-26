@@ -1,0 +1,25 @@
+{
+  "id": "builtin_sakura_cream",
+  "name": "樱花奶霜",
+  "description": "柔和樱花粉与暖白高光，温柔清新治愈系",
+  "category": "builtin",
+  "accent": "#ec4899",
+  "preview_bg": "#fdf2f8",
+  "cursors": {
+    "Arrow": "Arrow.cur",
+    "Help": "Help.cur",
+    "AppStarting": "AppStarting.cur",
+    "Wait": "Wait.cur",
+    "Crosshair": "Crosshair.cur",
+    "IBeam": "IBeam.cur",
+    "NWPen": "NWPen.cur",
+    "No": "No.cur",
+    "SizeNS": "SizeNS.cur",
+    "SizeWE": "SizeWE.cur",
+    "SizeNWSE": "SizeNWSE.cur",
+    "SizeNESW": "SizeNESW.cur",
+    "SizeAll": "SizeAll.cur",
+    "UpArrow": "UpArrow.cur",
+    "Hand": "Hand.cur"
+  }
+}

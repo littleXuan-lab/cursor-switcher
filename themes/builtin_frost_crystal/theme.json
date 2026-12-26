@@ -1,0 +1,25 @@
+{
+  "id": "builtin_frost_crystal",
+  "name": "冰蓝星辰",
+  "description": "清透冰川蓝配深海蓝描边，干净通透不刺眼",
+  "category": "builtin",
+  "accent": "#0ea5e9",
+  "preview_bg": "#f0f9ff",
+  "cursors": {
+    "Arrow": "Arrow.cur",
+    "Help": "Help.cur",
+    "AppStarting": "AppStarting.cur",
+    "Wait": "Wait.cur",
+    "Crosshair": "Crosshair.cur",
+    "IBeam": "IBeam.cur",
+    "NWPen": "NWPen.cur",
+    "No": "No.cur",
+    "SizeNS": "SizeNS.cur",
+    "SizeWE": "SizeWE.cur",
+    "SizeNWSE": "SizeNWSE.cur",
+    "SizeNESW": "SizeNESW.cur",
+    "SizeAll": "SizeAll.cur",
+    "UpArrow": "UpArrow.cur",
+    "Hand": "Hand.cur"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "id": "builtin_matcha_mint",
+  "name": "森系抹茶",
+  "description": "低饱和抹茶绿与奶白高光，长时间办公护眼",
+  "category": "builtin",
+  "accent": "#10b981",
+  "preview_bg": "#ecfdf5",
+  "cursors": {
+    "Arrow": "Arrow.cur",
+    "Help": "Help.cur",
+    "AppStarting": "AppStarting.cur",
+    "Wait": "Wait.cur",
+    "Crosshair": "Crosshair.cur",
+    "IBeam": "IBeam.cur",
+    "NWPen": "NWPen.cur",
+    "No": "No.cur",
+    "SizeNS": "SizeNS.cur",
+    "SizeWE": "SizeWE.cur",
+    "SizeNWSE": "SizeNWSE.cur",
+    "SizeNESW": "SizeNESW.cur",
+    "SizeAll": "SizeAll.cur",
+    "UpArrow": "UpArrow.cur",
+    "Hand": "Hand.cur"
+  }
+}

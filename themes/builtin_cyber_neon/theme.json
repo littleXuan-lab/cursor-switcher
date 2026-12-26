@@ -1,0 +1,25 @@
+{
+  "id": "builtin_cyber_neon",
+  "name": "赛博霓虹",
+  "description": "深空暗核搭配青紫霓虹描边，深色桌面绝配",
+  "category": "builtin",
+  "accent": "#06b6d4",
+  "preview_bg": "#0f172a",
+  "cursors": {
+    "Arrow": "Arrow.cur",
+    "Help": "Help.cur",
+    "AppStarting": "AppStarting.cur",
+    "Wait": "Wait.cur",
+    "Crosshair": "Crosshair.cur",
+    "IBeam": "IBeam.cur",
+    "NWPen": "NWPen.cur",
+    "No": "No.cur",
+    "SizeNS": "SizeNS.cur",
+    "SizeWE": "SizeWE.cur",
+    "SizeNWSE": "SizeNWSE.cur",
+    "SizeNESW": "SizeNESW.cur",
+    "SizeAll": "SizeAll.cur",
+    "UpArrow": "UpArrow.cur",
+    "Hand": "Hand.cur"
+  }
+}
