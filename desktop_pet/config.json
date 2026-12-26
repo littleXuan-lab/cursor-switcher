@@ -1,0 +1,14 @@
+﻿{
+  "scale": 1.0,
+  "pet_view": "bongo_desk",
+  "desk_skin": "sakura",
+  "outfit_id": "cyber",
+  "auto_patrol": true,
+  "eye_tracking": true,
+  "always_on_top": true,
+  "show_bubbles": true,
+  "keymap_enabled": true,
+  "bongo_lock": false,
+  "show_keydeck": true,
+  "move_mode": "free"
+}

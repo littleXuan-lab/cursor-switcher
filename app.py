@@ -17,6 +17,7 @@ from typing import Dict, List, Optional
 from PIL import Image, ImageTk
 
 import cursor_engine as ce
+import pet_bridge as pb
 from theme_generator import ensure_builtin_themes
 
 APP_DIR = Path(__file__).resolve().parent
@@ -54,9 +55,9 @@ def enable_hidpi() -> None:
 class CursorSwitcherApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("一键更换鼠标样式 · Cursor Switcher")
-        self.geometry("1260x820")
-        self.minsize(1080, 720)
+        self.title("一键更换鼠标样式 & 顾晴雪桌宠 · Cursor Switcher")
+        self.geometry("1280x840")
+        self.minsize(1100, 740)
         self.configure(bg=BG_APP)
 
         # 首次启动自动生成内置 6 套原创主题 + 备份用户原始鼠标配置
@@ -70,6 +71,7 @@ class CursorSwitcherApp(tk.Tk):
         self.active_theme_id: Optional[str] = None
         self.current_category: str = "all"
         self.current_size_px: int = 32
+        self.current_view: str = "cursor"  # "cursor" | "pet"
 
         # 缓存 PhotoImage 避免被 GC 回收
         self._photo_cache: Dict[str, ImageTk.PhotoImage] = {}
@@ -80,6 +82,7 @@ class CursorSwitcherApp(tk.Tk):
         self._build_ui()
         self._reload_themes(select_first=True)
         self._sync_system_state()
+        self._poll_pet_status()
 
     def _setup_window_icon(self) -> None:
         try:
@@ -135,26 +138,45 @@ class CursorSwitcherApp(tk.Tk):
         title_row.pack(anchor="w")
         tk.Label(
             title_row,
-            text="一键更换鼠标样式",
-            font=(FONT_FAMILY, 14, "bold"),
+            text="一键换标 · 桌宠",
+            font=(FONT_FAMILY, 13, "bold"),
             fg=TEXT_PRIMARY,
             bg=BG_SURFACE,
         ).pack(side="left")
 
+        # 顶层视图切换：鼠标样式 / 顾晴雪桌宠
+        nav_wrap = tk.Frame(title_row, bg=BG_SUBTLE, padx=3, pady=3)
+        nav_wrap.pack(side="left", padx=(12, 8))
+        self._nav_btns: Dict[str, tk.Button] = {}
+        for vkey, vlabel in (("cursor", "🖱 鼠标样式"), ("pet", "🐾 顾晴雪桌宠")):
+            nb = tk.Button(
+                nav_wrap,
+                text=vlabel,
+                font=(FONT_FAMILY, 9, "bold"),
+                relief="flat",
+                bd=0,
+                padx=10,
+                pady=3,
+                cursor="hand2",
+                command=lambda v=vkey: self._switch_view(v),
+            )
+            nb.pack(side="left", padx=2)
+            self._nav_btns[vkey] = nb
+
         self.active_badge = tk.Label(
             title_row,
             text="当前：读取中...",
-            font=(FONT_FAMILY, 9),
+            font=(FONT_FAMILY, 8),
             fg=PRIMARY,
             bg="#eef2ff",
-            padx=9,
+            padx=8,
             pady=2,
         )
-        self.active_badge.pack(side="left", padx=(10, 0))
+        self.active_badge.pack(side="left")
 
         tk.Label(
             left_box,
-            text="单击预览全套 15 种光标 · 点「一键应用」或双击卡片立即生效",
+            text="23 套鼠标主题一键秒换 · 内置顾晴雪 60FPS 桌宠与一键套装联动",
             font=(FONT_FAMILY, 8),
             fg=TEXT_MUTED,
             bg=BG_SURFACE,
@@ -227,9 +249,14 @@ class CursorSwitcherApp(tk.Tk):
         )
         self.restore_btn.pack(side="left")
 
-        # 2. 主内容区（左侧卡片网格 + 右侧详情预览）
-        body = tk.Frame(self, bg=BG_APP)
-        body.pack(fill="both", expand=True)
+        # 2. 主内容容器（在「鼠标样式」与「顾晴雪桌宠」两页之间切换）
+        self.page_host = tk.Frame(self, bg=BG_APP)
+        self.page_host.pack(fill="both", expand=True)
+
+        # 页面 A：鼠标样式切换器
+        self.cursor_page = tk.Frame(self.page_host, bg=BG_APP)
+        self.cursor_page.pack(fill="both", expand=True)
+        body = self.cursor_page
 
         # 左侧区域
         left_pane = tk.Frame(body, bg=BG_APP)
@@ -297,6 +324,11 @@ class CursorSwitcherApp(tk.Tk):
         self.inspector.pack_propagate(False)
 
         self._build_inspector()
+
+        # 页面 B：顾晴雪桌宠控制台
+        self.pet_page = tk.Frame(self.page_host, bg=BG_APP)
+        self._build_pet_page()
+        self._update_nav_styles()
 
         # 3. 底部状态栏
         status_bar = tk.Frame(self, bg=BG_SURFACE, height=34)
@@ -958,6 +990,550 @@ class CursorSwitcherApp(tk.Tk):
 
     def _set_status(self, msg: str) -> None:
         self.status_label.configure(text=msg)
+
+    # ==========================================================================
+    # 顾晴雪独立桌宠控制台页面 & 一键套装联动
+    # ==========================================================================
+
+    def _switch_view(self, view: str) -> None:
+        self.current_view = view
+        self._update_nav_styles()
+        if view == "cursor":
+            self.pet_page.pack_forget()
+            self.cursor_page.pack(fill="both", expand=True)
+        else:
+            self.cursor_page.pack_forget()
+            self.pet_page.pack(fill="both", expand=True)
+            self._refresh_pet_ui()
+
+    def _update_nav_styles(self) -> None:
+        for vkey, btn in self._nav_btns.items():
+            if vkey == self.current_view:
+                btn.configure(bg=PRIMARY, fg="#ffffff")
+            else:
+                btn.configure(bg=BG_SUBTLE, fg=TEXT_SECONDARY)
+
+    def _on_header_pet_click(self) -> None:
+        if pb.is_pet_running():
+            self._switch_view("pet")
+            pb.wake_pet()
+            self._set_status("👋 已唤起桌上的顾晴雪，并打开桌宠控制台。")
+        else:
+            self._pet_start()
+            self._switch_view("pet")
+
+    def _build_pet_page(self) -> None:
+        wrap = tk.Frame(self.pet_page, bg=BG_APP)
+        wrap.pack(fill="both", expand=True, padx=20, pady=16)
+
+        # 左栏：立绘 + 启停控制 + 一键套装联动
+        left_col = tk.Frame(wrap, bg=BG_APP, width=500)
+        left_col.pack(side="left", fill="y", padx=(0, 14))
+        left_col.pack_propagate(False)
+
+        # 1) 桌宠状态卡片
+        hero = tk.Frame(
+            left_col,
+            bg=BG_SURFACE,
+            highlightbackground=BORDER_COLOR,
+            highlightthickness=1,
+            padx=14,
+            pady=12,
+        )
+        hero.pack(fill="x", pady=(0, 10))
+
+        hero_top = tk.Frame(hero, bg=BG_SURFACE)
+        hero_top.pack(fill="x")
+
+        # 顾晴雪立绘缩略图
+        portrait_lbl = tk.Label(
+            hero_top, bg="#eff6ff", width=102, height=102,
+            highlightbackground="#bfdbfe", highlightthickness=1,
+        )
+        portrait_lbl.pack(side="left", padx=(0, 12))
+        bust_path = pb.PET_DIR / "bongo_assets" / "bust_wink.webp"
+        if bust_path.is_file():
+            try:
+                im = Image.open(bust_path).convert("RGBA")
+                im.thumbnail((98, 98), Image.Resampling.LANCZOS)
+                canvas = Image.new("RGBA", (102, 102), (239, 246, 255, 255))
+                canvas.paste(im, ((102 - im.width) // 2, (102 - im.height) // 2), im)
+                self._pet_portrait = ImageTk.PhotoImage(canvas)
+                portrait_lbl.configure(image=self._pet_portrait)
+            except Exception:
+                portrait_lbl.configure(text="顾晴雪", font=(FONT_FAMILY, 12, "bold"), fg=PRIMARY)
+        else:
+            portrait_lbl.configure(text="顾晴雪", font=(FONT_FAMILY, 12, "bold"), fg=PRIMARY)
+
+        hero_info = tk.Frame(hero_top, bg=BG_SURFACE)
+        hero_info.pack(side="left", fill="both", expand=True)
+
+        name_line = tk.Frame(hero_info, bg=BG_SURFACE)
+        name_line.pack(fill="x")
+        tk.Label(
+            name_line,
+            text="顾晴雪 · 独立桌宠",
+            font=(FONT_FAMILY, 12, "bold"),
+            fg=TEXT_PRIMARY,
+            bg=BG_SURFACE,
+        ).pack(side="left")
+
+        self.pet_status_pill = tk.Label(
+            name_line,
+            text="检测中...",
+            font=(FONT_FAMILY, 8, "bold"),
+            fg=TEXT_SECONDARY,
+            bg=BG_SUBTLE,
+            padx=8,
+            pady=2,
+        )
+        self.pet_status_pill.pack(side="right")
+
+        tk.Label(
+            hero_info,
+            text="60FPS Live2D 桌宠 · 键鼠敲击同步\n7 套服装 × 5 套手绘桌台 · 全身巡逻双形态",
+            font=(FONT_FAMILY, 8),
+            fg=TEXT_MUTED,
+            bg=BG_SURFACE,
+            wraplength=330,
+            justify="left",
+            anchor="w",
+        ).pack(fill="x", pady=(4, 8))
+
+        # 启停按钮组（简洁 2 键：启动/唤起 + 关闭）
+        ctrl_row = tk.Frame(hero_info, bg=BG_SURFACE)
+        ctrl_row.pack(fill="x")
+
+        self.pet_start_btn = tk.Button(
+            ctrl_row,
+            text="▶ 启动桌宠",
+            font=(FONT_FAMILY, 9, "bold"),
+            bg=PRIMARY,
+            fg="#ffffff",
+            activebackground=PRIMARY_HOVER,
+            activeforeground="#ffffff",
+            relief="flat",
+            bd=0,
+            padx=14,
+            pady=5,
+            cursor="hand2",
+            command=self._pet_start,
+        )
+        self.pet_start_btn.pack(side="left", padx=(0, 8))
+
+        self.pet_stop_btn = tk.Button(
+            ctrl_row,
+            text="⏹ 关闭桌宠",
+            font=(FONT_FAMILY, 9),
+            bg="#fef2f2",
+            fg=DANGER,
+            relief="flat",
+            bd=0,
+            padx=12,
+            pady=5,
+            cursor="hand2",
+            command=self._pet_stop,
+        )
+        self.pet_stop_btn.pack(side="left")
+
+        # 形态切换行
+        mode_row = tk.Frame(hero, bg=BG_SURFACE)
+        mode_row.pack(fill="x", pady=(10, 0))
+        self._pet_view_btns: Dict[str, tk.Button] = {}
+        for vkey, vtext, vcmd in (
+            ("bongo_desk", "🎹 敲键盘桌台模式", pb.IDM_VIEW_BONGO_DESK),
+            ("full_pet", "🏃 全身自由巡逻模式", pb.IDM_VIEW_FULL_PET),
+        ):
+            mb = tk.Button(
+                mode_row,
+                text=vtext,
+                font=(FONT_FAMILY, 9, "bold"),
+                relief="flat",
+                bd=0,
+                pady=6,
+                cursor="hand2",
+                command=lambda c=vcmd, k=vkey: self._pet_cmd([c], f"已切换为 {vtext}"),
+            )
+            mb.pack(side="left", fill="x", expand=True, padx=3)
+            self._pet_view_btns[vkey] = mb
+
+        # 2) 一键套装联动卡片（鼠标样式 + 服装 + 桌台同步换！）
+        combo_box = tk.Frame(
+            left_col,
+            bg=BG_SURFACE,
+            highlightbackground=BORDER_COLOR,
+            highlightthickness=1,
+            padx=14,
+            pady=12,
+        )
+        combo_box.pack(fill="both", expand=True)
+
+        tk.Label(
+            combo_box,
+            text="✨ 一键套装联动（点击同步换光标 + 服装 + 桌台）",
+            font=(FONT_FAMILY, 9, "bold"),
+            fg=TEXT_PRIMARY,
+            bg=BG_SURFACE,
+        ).pack(anchor="w", pady=(0, 8))
+
+        combo_grid = tk.Frame(combo_box, bg=BG_SURFACE)
+        combo_grid.pack(fill="both", expand=True)
+        for idx, combo in enumerate(pb.THEME_COMBOS):
+            r, c = divmod(idx, 2)
+            accent = str(combo["accent"])
+            card = tk.Frame(
+                combo_grid,
+                bg=BG_SUBTLE,
+                highlightbackground=BORDER_COLOR,
+                highlightthickness=1,
+                cursor="hand2",
+            )
+            card.grid(row=r, column=c, sticky="nsew", padx=4, pady=4)
+            combo_grid.grid_columnconfigure(c, weight=1, uniform="combo_c")
+            combo_grid.grid_rowconfigure(r, weight=1)
+
+            # 顶部色条
+            bar = tk.Frame(card, bg=accent, height=4)
+            bar.pack(fill="x")
+
+            inner = tk.Frame(card, bg=BG_SUBTLE, padx=9, pady=7)
+            inner.pack(fill="both", expand=True)
+
+            top_l = tk.Frame(inner, bg=BG_SUBTLE)
+            top_l.pack(fill="x")
+            t_lbl = tk.Label(
+                top_l,
+                text=str(combo["name"]),
+                font=(FONT_FAMILY, 9, "bold"),
+                fg=accent,
+                bg=BG_SUBTLE,
+                anchor="w",
+            )
+            t_lbl.pack(side="left")
+
+            go_lbl = tk.Label(
+                top_l,
+                text="套用 ›",
+                font=(FONT_FAMILY, 8, "bold"),
+                fg="#ffffff",
+                bg=accent,
+                padx=6,
+                pady=1,
+            )
+            go_lbl.pack(side="right")
+
+            d_lbl = tk.Label(
+                inner,
+                text=str(combo["desc"]),
+                font=(FONT_FAMILY, 8),
+                fg=TEXT_SECONDARY,
+                bg=BG_SUBTLE,
+                wraplength=200,
+                justify="left",
+                anchor="w",
+            )
+            d_lbl.pack(fill="x", pady=(4, 0))
+
+            for w in (card, bar, inner, top_l, t_lbl, go_lbl, d_lbl):
+                w.bind("<Button-1>", lambda _e, cb=combo: self._apply_theme_combo(cb))
+
+        # 右栏：服装 / 桌台皮肤 / 缩放 / 互动 / 开关控制台
+        right_col = tk.Frame(
+            wrap,
+            bg=BG_SURFACE,
+            highlightbackground=BORDER_COLOR,
+            highlightthickness=1,
+            padx=18,
+            pady=14,
+        )
+        right_col.pack(side="right", fill="both", expand=True)
+
+        # 服装切换
+        tk.Label(
+            right_col,
+            text="👗 角色换装（7 套 Live2D 服装）",
+            font=(FONT_FAMILY, 9, "bold"),
+            fg=TEXT_PRIMARY,
+            bg=BG_SURFACE,
+        ).pack(anchor="w", pady=(0, 6))
+
+        outfit_grid = tk.Frame(right_col, bg=BG_SURFACE)
+        outfit_grid.pack(fill="x", pady=(0, 10))
+        self._outfit_btns: Dict[str, tk.Button] = {}
+        for idx, (oid, olabel, ocmd, ocolor) in enumerate(pb.OUTFITS):
+            r, c = divmod(idx, 4)
+            ob = tk.Button(
+                outfit_grid,
+                text=olabel,
+                font=(FONT_FAMILY, 9),
+                relief="flat",
+                bd=0,
+                pady=7,
+                cursor="hand2",
+                command=lambda cmd=ocmd, name=olabel: self._pet_cmd([cmd], f"👗 顾晴雪已换装：{name}"),
+            )
+            ob.grid(row=r, column=c, sticky="ew", padx=3, pady=3)
+            outfit_grid.grid_columnconfigure(c, weight=1, uniform="o_col")
+            self._outfit_btns[oid] = ob
+
+        # 手绘桌台皮肤
+        tk.Label(
+            right_col,
+            text="🖥 手绘桌台皮肤（5 套）",
+            font=(FONT_FAMILY, 9, "bold"),
+            fg=TEXT_PRIMARY,
+            bg=BG_SURFACE,
+        ).pack(anchor="w", pady=(0, 6))
+
+        skin_row = tk.Frame(right_col, bg=BG_SURFACE)
+        skin_row.pack(fill="x", pady=(0, 10))
+        self._skin_btns: Dict[str, tk.Button] = {}
+        for idx, (sid, slabel, scmd, _scol) in enumerate(pb.DESK_SKINS):
+            sb = tk.Button(
+                skin_row,
+                text=slabel,
+                font=(FONT_FAMILY, 9),
+                relief="flat",
+                bd=0,
+                pady=7,
+                cursor="hand2",
+                command=lambda cmd=scmd, name=slabel: self._pet_cmd([cmd], f"🖥 桌台皮肤已切换：{name}"),
+            )
+            sb.grid(row=0, column=idx, sticky="ew", padx=3)
+            skin_row.grid_columnconfigure(idx, weight=1, uniform="s_col")
+            self._skin_btns[sid] = sb
+
+        # 桌宠缩放比例
+        tk.Label(
+            right_col,
+            text="🔍 桌宠显示大小",
+            font=(FONT_FAMILY, 9, "bold"),
+            fg=TEXT_PRIMARY,
+            bg=BG_SURFACE,
+        ).pack(anchor="w", pady=(0, 6))
+
+        scale_row = tk.Frame(right_col, bg=BG_SURFACE)
+        scale_row.pack(fill="x", pady=(0, 10))
+        self._pet_scale_btns: Dict[float, tk.Button] = {}
+        for idx, (sval, slbl, scmd) in enumerate(pb.SCALES):
+            b = tk.Button(
+                scale_row,
+                text=slbl,
+                font=(FONT_FAMILY, 9),
+                relief="flat",
+                bd=0,
+                pady=6,
+                cursor="hand2",
+                command=lambda cmd=scmd, lbl=slbl: self._pet_cmd([cmd], f"🔍 桌宠缩放已调整为 {lbl}"),
+            )
+            b.grid(row=0, column=idx, sticky="ew", padx=3)
+            scale_row.grid_columnconfigure(idx, weight=1, uniform="sc_col")
+            self._pet_scale_btns[sval] = b
+
+        # 互动动作
+        tk.Label(
+            right_col,
+            text="🎭 快捷互动动作",
+            font=(FONT_FAMILY, 9, "bold"),
+            fg=TEXT_PRIMARY,
+            bg=BG_SURFACE,
+        ).pack(anchor="w", pady=(0, 6))
+
+        act_row = tk.Frame(right_col, bg=BG_SURFACE)
+        act_row.pack(fill="x", pady=(0, 10))
+        for idx, (albl, acmd) in enumerate(pb.ACTIONS):
+            b = tk.Button(
+                act_row,
+                text=albl,
+                font=(FONT_FAMILY, 9),
+                bg=BG_SUBTLE,
+                fg=TEXT_PRIMARY,
+                activebackground="#e2e8f0",
+                relief="flat",
+                bd=0,
+                pady=6,
+                cursor="hand2",
+                command=lambda cmd=acmd, lbl=albl: self._pet_cmd([cmd], f"已触发动作：{lbl}"),
+            )
+            b.grid(row=0, column=idx, sticky="ew", padx=3)
+            act_row.grid_columnconfigure(idx, weight=1, uniform="act_col")
+
+        # 行为开关
+        tk.Label(
+            right_col,
+            text="⚙ 行为与显示开关",
+            font=(FONT_FAMILY, 9, "bold"),
+            fg=TEXT_PRIMARY,
+            bg=BG_SURFACE,
+        ).pack(anchor="w", pady=(0, 6))
+
+        tog_grid = tk.Frame(right_col, bg=BG_SURFACE)
+        tog_grid.pack(fill="x", pady=(0, 8))
+        self._toggle_btns: Dict[str, tk.Button] = {}
+        for idx, (tkey, tlbl, tcmd) in enumerate(pb.TOGGLES):
+            r, c = divmod(idx, 3)
+            tb = tk.Button(
+                tog_grid,
+                text=tlbl,
+                font=(FONT_FAMILY, 9),
+                relief="flat",
+                bd=0,
+                pady=6,
+                cursor="hand2",
+                command=lambda cmd=tcmd, lbl=tlbl: self._pet_cmd([cmd], f"已切换开关：{lbl}"),
+            )
+            tb.grid(row=r, column=c, sticky="ew", padx=3, pady=3)
+            tog_grid.grid_columnconfigure(c, weight=1, uniform="tog_col")
+            self._toggle_btns[tkey] = tb
+
+        # 底部实用工具行
+        foot_row = tk.Frame(right_col, bg=BG_SURFACE)
+        foot_row.pack(fill="x", side="bottom", pady=(6, 0))
+
+        tk.Button(
+            foot_row,
+            text="📂 打开桌宠素材目录",
+            font=(FONT_FAMILY, 8),
+            bg=BG_SUBTLE,
+            fg=TEXT_SECONDARY,
+            relief="flat",
+            bd=0,
+            padx=10,
+            pady=6,
+            cursor="hand2",
+            command=lambda: subprocess.Popen(["explorer", str(pb.PET_DIR)]),
+        ).pack(side="left")
+
+        tk.Button(
+            foot_row,
+            text="🔄 切换为内置版桌宠实例",
+            font=(FONT_FAMILY, 8),
+            bg=BG_SUBTLE,
+            fg=TEXT_SECONDARY,
+            relief="flat",
+            bd=0,
+            padx=10,
+            pady=6,
+            cursor="hand2",
+            command=self._pet_restart_bundled,
+        ).pack(side="right")
+
+    def _poll_pet_status(self) -> None:
+        self._refresh_pet_ui()
+        self.after(2000, self._poll_pet_status)
+
+    def _refresh_pet_ui(self) -> None:
+        running = pb.is_pet_running()
+        cfg = pb.read_pet_config()
+
+        if running:
+            self._nav_btns["pet"].configure(text="🐾 顾晴雪桌宠 ●")
+            self.pet_status_pill.configure(text="🟢 运行中", bg=SUCCESS_BG, fg="#047857")
+            self.pet_start_btn.configure(text="👋 唤起招手")
+            self.pet_stop_btn.configure(state="normal")
+        else:
+            self._nav_btns["pet"].configure(text="🐾 顾晴雪桌宠")
+            self.pet_status_pill.configure(text="⚪ 未启动", bg=BG_SUBTLE, fg=TEXT_MUTED)
+            self.pet_start_btn.configure(text="▶ 启动桌宠")
+            self.pet_stop_btn.configure(state="disabled")
+
+        # 同步高亮当前形态 / 服装 / 皮肤 / 缩放 / 开关
+        cur_view = str(cfg.get("pet_view", "bongo_desk"))
+        for vk, btn in self._pet_view_btns.items():
+            if vk == cur_view:
+                btn.configure(bg=PRIMARY, fg="#ffffff")
+            else:
+                btn.configure(bg=BG_SUBTLE, fg=TEXT_SECONDARY)
+
+        cur_outfit = str(cfg.get("outfit_id", "cyber"))
+        color_map = {oid: ocol for oid, _, _, ocol in pb.OUTFITS}
+        for oid, btn in self._outfit_btns.items():
+            if oid == cur_outfit:
+                btn.configure(bg=color_map.get(oid, PRIMARY), fg="#ffffff", font=(FONT_FAMILY, 9, "bold"))
+            else:
+                btn.configure(bg=BG_SUBTLE, fg=TEXT_PRIMARY, font=(FONT_FAMILY, 9))
+
+        cur_skin = str(cfg.get("desk_skin", "sakura"))
+        skin_colors = {sid: scol for sid, _, _, scol in pb.DESK_SKINS}
+        for sid, btn in self._skin_btns.items():
+            if sid == cur_skin:
+                btn.configure(bg=skin_colors.get(sid, PRIMARY), fg="#ffffff", font=(FONT_FAMILY, 9, "bold"))
+            else:
+                btn.configure(bg=BG_SUBTLE, fg=TEXT_PRIMARY, font=(FONT_FAMILY, 9))
+
+        cur_scale = float(cfg.get("scale", 1.0))
+        for sv, btn in self._pet_scale_btns.items():
+            if abs(sv - cur_scale) < 0.05:
+                btn.configure(bg=PRIMARY, fg="#ffffff", font=(FONT_FAMILY, 9, "bold"))
+            else:
+                btn.configure(bg=BG_SUBTLE, fg=TEXT_PRIMARY, font=(FONT_FAMILY, 9))
+
+        for tkey, tlbl, _ in pb.TOGGLES:
+            on = bool(cfg.get(tkey, False))
+            btn = self._toggle_btns[tkey]
+            if on:
+                btn.configure(text=f"✓ {tlbl}", bg=SUCCESS_BG, fg="#047857", font=(FONT_FAMILY, 9, "bold"))
+            else:
+                btn.configure(text=f"○ {tlbl}", bg=BG_SUBTLE, fg=TEXT_MUTED, font=(FONT_FAMILY, 9))
+
+    def _pet_start(self) -> None:
+        if not pb.is_pet_available():
+            messagebox.showerror("缺少桌宠文件", f"未在 {pb.PET_DIR} 找到内置桌宠文件。")
+            return
+        if pb.is_pet_running() and not pb.is_bundled_pet_responsive():
+            ok = pb.restart_with_bundled_pet()
+        else:
+            ok = pb.start_pet(wait_ready=True)
+        if ok:
+            self._set_status("🐾 顾晴雪桌宠已启动！拖动可自由摆放，右键也有快捷菜单。")
+        else:
+            self._set_status("⚠️ 桌宠启动超时，请检查是否已安装 numpy 与 opencv-python。")
+        self.after(250, self._refresh_pet_ui)
+
+    def _pet_stop(self) -> None:
+        pb.stop_pet()
+        self._set_status("⏹ 已关闭顾晴雪桌宠。")
+        self.after(250, self._refresh_pet_ui)
+
+    def _pet_wake(self) -> None:
+        pb.wake_pet()
+        self._set_status("👋 已唤起顾晴雪桌宠！")
+        self.after(250, self._refresh_pet_ui)
+
+    def _pet_restart_bundled(self) -> None:
+        ok = pb.restart_with_bundled_pet()
+        if ok:
+            self._set_status("🔄 已切换运行内置版顾晴雪桌宠，所有联动遥控指令已就绪。")
+        else:
+            self._set_status("⚠️ 重启内置桌宠失败。")
+        self.after(300, self._refresh_pet_ui)
+
+    def _pet_cmd(self, cmds: List[int], toast: str) -> None:
+        ok = pb.send_pet_commands(cmds, auto_start=True)
+        if ok:
+            self._set_status(toast)
+            self.after(320, self._refresh_pet_ui)
+        else:
+            self._set_status("⚠️ 无法向桌宠发送指令，请先启动内置桌宠。")
+
+    def _apply_theme_combo(self, combo: Dict[str, object]) -> None:
+        # 1. 切换对应的鼠标样式
+        cid = str(combo["cursor_id"])
+        target_theme = next((t for t in self.themes if t.id == cid), None)
+        if target_theme:
+            self._apply_theme(target_theme)
+        # 2. 同步切换顾晴雪桌宠为 Bongo 桌台 + 对应服装 + 对应桌台皮肤
+        cmds = [
+            pb.IDM_VIEW_BONGO_DESK,
+            int(combo["outfit_cmd"]),
+            int(combo["skin_cmd"]),
+        ]
+        ok = pb.send_pet_commands(cmds, auto_start=True)
+        if ok:
+            self._set_status(f"✨ 已同步应用「{combo['name']}」：鼠标样式 + 顾晴雪服装 + 桌台皮肤全部就位！")
+            self.after(350, self._refresh_pet_ui)
+        else:
+            self._set_status(f"✅ 已切换鼠标样式，但桌宠未能响应，请先点击「启动桌宠」。")
 
 
 def main() -> None:
