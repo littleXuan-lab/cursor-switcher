@@ -1,8 +1,8 @@
-﻿{
+{
   "scale": 1.0,
   "pet_view": "bongo_desk",
   "desk_skin": "sakura",
-  "outfit_id": "cyber",
+  "outfit_id": "sakura_maid",
   "auto_patrol": true,
   "eye_tracking": true,
   "always_on_top": true,
@@ -10,5 +10,6 @@
   "keymap_enabled": true,
   "bongo_lock": false,
   "show_keydeck": true,
-  "move_mode": "free"
+  "move_mode": "free",
+  "pet_path": "F:\\谷歌反重力杂项\\cursor-switcher\\desktop_pet\\default.codex-pet"
 }

@@ -384,10 +384,11 @@ def get_system_themes() -> List[CursorTheme]:
 # .CUR / .ANI 图像读取与预览解析器
 # ==============================================================================
 
-def _extract_first_cur_from_ani(data: bytes) -> Optional[bytes]:
-    """从 RIFF ACON (.ani) 文件中提取第一帧 .cur/.ico 字节。"""
+def _extract_all_curs_from_ani(data: bytes, max_frames: int = 16) -> List[bytes]:
+    """从 RIFF ACON (.ani) 文件中提取全部 .cur/.ico 帧字节（用于动态预览）。"""
+    frames: List[bytes] = []
     if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"ACON":
-        return None
+        return frames
     pos = 12
     end = len(data)
     while pos + 8 <= end:
@@ -399,16 +400,22 @@ def _extract_first_cur_from_ani(data: bytes) -> Optional[bytes]:
             list_type = data[chunk_start : chunk_start + 4]
             if list_type == b"fram":
                 sub = chunk_start + 4
-                while sub + 8 <= chunk_end:
+                while sub + 8 <= chunk_end and len(frames) < max_frames:
                     sub_id = data[sub : sub + 4]
                     sub_size = struct.unpack_from("<I", data, sub + 4)[0]
                     sub_start = sub + 8
                     sub_end = min(chunk_end, sub_start + sub_size)
                     if sub_id == b"icon":
-                        return data[sub_start:sub_end]
+                        frames.append(data[sub_start:sub_end])
                     sub = sub_end + (sub_size & 1)
         pos = chunk_end + (chunk_size & 1)
-    return None
+    return frames
+
+
+def _extract_first_cur_from_ani(data: bytes) -> Optional[bytes]:
+    """从 RIFF ACON (.ani) 文件中提取第一帧 .cur/.ico 字节。"""
+    frames = _extract_all_curs_from_ani(data, max_frames=1)
+    return frames[0] if frames else None
 
 
 def _decode_cur_bytes_to_image(cur_bytes: bytes) -> Optional[Image.Image]:
@@ -450,6 +457,33 @@ def _decode_cur_bytes_to_image(cur_bytes: bytes) -> Optional[Image.Image]:
     except Exception:
         pass
     return None
+
+
+def load_cursor_frames(path: str, size: int = 32, max_frames: int = 12) -> List[Image.Image]:
+    """加载 .cur（单帧）或 .ani（多帧）预览 RGBA 图像列表，供界面实时播放动态效果。"""
+    resolved = expand_win_path(path)
+    if not resolved or not os.path.isfile(resolved):
+        return []
+    try:
+        raw = Path(resolved).read_bytes()
+        ext = os.path.splitext(resolved)[1].lower()
+        raw_frames = (
+            _extract_all_curs_from_ani(raw, max_frames=max_frames)
+            if (ext == ".ani" or raw[:4] == b"RIFF")
+            else [raw]
+        )
+        out: List[Image.Image] = []
+        for fb in raw_frames:
+            im = _decode_cur_bytes_to_image(fb)
+            if im is None:
+                continue
+            im.thumbnail((size, size), Image.Resampling.LANCZOS)
+            canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+            canvas.paste(im, ((size - im.width) // 2, (size - im.height) // 2), im)
+            out.append(canvas)
+        return out
+    except Exception:
+        return []
 
 
 def load_cursor_preview(path: str, size: int = 36) -> Optional[Image.Image]:

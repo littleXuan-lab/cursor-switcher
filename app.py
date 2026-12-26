@@ -75,6 +75,9 @@ class CursorSwitcherApp(tk.Tk):
 
         # 缓存 PhotoImage 避免被 GC 回收
         self._photo_cache: Dict[str, ImageTk.PhotoImage] = {}
+        self._ani_frames_cache: Dict[str, List[ImageTk.PhotoImage]] = {}
+        self._insp_ani_roles: Dict[str, List[ImageTk.PhotoImage]] = {}
+        self._insp_ani_tick: int = 0
         self._card_widgets: Dict[str, tk.Frame] = {}
 
         self._setup_window_icon()
@@ -83,6 +86,7 @@ class CursorSwitcherApp(tk.Tk):
         self._reload_themes(select_first=True)
         self._sync_system_state()
         self._poll_pet_status()
+        self._tick_inspector_animation()
 
     def _setup_window_icon(self) -> None:
         try:
@@ -119,6 +123,27 @@ class CursorSwitcherApp(tk.Tk):
         photo = ImageTk.PhotoImage(im)
         self._photo_cache[key] = photo
         return photo
+
+    def _get_cursor_ani_photos(self, path: str, size: int = 28) -> List[ImageTk.PhotoImage]:
+        if not path:
+            return []
+        key = f"{path}|{size}"
+        if key in self._ani_frames_cache:
+            return self._ani_frames_cache[key]
+        frames = ce.load_cursor_frames(path, size=size, max_frames=12)
+        photos = [ImageTk.PhotoImage(im) for im in frames]
+        self._ani_frames_cache[key] = photos
+        return photos
+
+    def _tick_inspector_animation(self) -> None:
+        if self.current_view == "cursor" and self._insp_ani_roles:
+            self._insp_ani_tick += 1
+            for role, frames in self._insp_ani_roles.items():
+                if len(frames) > 1:
+                    lbl = self._role_img_labels.get(role)
+                    if lbl is not None:
+                        lbl.configure(image=frames[self._insp_ani_tick % len(frames)])
+        self.after(115, self._tick_inspector_animation)
 
     # ==========================================================================
     # UI 布局构建
@@ -826,8 +851,17 @@ class CursorSwitcherApp(tk.Tk):
                     if child.cget("text"):
                         child.configure(fg=lbl_fg)
 
+        self._insp_ani_roles.clear()
+        self._insp_ani_tick = 0
         for role, lbl in self._role_img_labels.items():
             p = theme.cursors.get(role, "")
+            if p and p.lower().endswith(".ani"):
+                frames = self._get_cursor_ani_photos(p, size=28)
+                if frames:
+                    lbl.configure(image=frames[0], text="")
+                    if len(frames) > 1:
+                        self._insp_ani_roles[role] = frames
+                    continue
             photo = self._get_cursor_photo(p, size=28)
             if photo:
                 lbl.configure(image=photo, text="")
