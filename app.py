@@ -1072,7 +1072,7 @@ class CursorSwitcherApp(tk.Tk):
         name_line.pack(fill="x")
         tk.Label(
             name_line,
-            text="桌面宠物 · 60FPS Live2D",
+            text="桌面宠物",
             font=(FONT_FAMILY, 12, "bold"),
             fg=TEXT_PRIMARY,
             bg=BG_SURFACE,
