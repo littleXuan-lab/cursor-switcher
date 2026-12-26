@@ -4,6 +4,8 @@ import tkinter as tk
 
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
+from ui_style import BG, FONT, INK, LINE, MUTED, SUB, VIOLET, box, icon, label
+
 
 class PanelButton:
     """A focusable action on the pet panel. Geometry is set by each layout pass."""
@@ -42,13 +44,12 @@ class PetPanel(tk.Canvas):
         self._redraw_id = None
         self._right_id = None
         self.icons = {}
-        self._pixels_per_point = self.winfo_fpixels("1p")
         try:
             self.emoji = ImageFont.truetype("seguiemj.ttf", 16)
         except OSError:
             self.emoji = None
-        self.qingxue = self._portrait(app.pet_assets["qingxue"], 98)
-        self.qianxiao = self._portrait(app.pet_assets["qianxiao"], 68)
+        self.qingxue = self._portrait(app.pet_assets["qingxue"], 106)
+        self.qianxiao = self._portrait(app.pet_assets["qianxiao"], 96)
         self.bind("<Configure>", self.invalidate)
         self.bind("<Motion>", self._motion)
         self.bind("<Leave>", self._leave)
@@ -87,7 +88,7 @@ class PetPanel(tk.Canvas):
         if icon:
             text = label
         # Physical layout uses pixels. Cap the font on very high DPI monitors.
-        font = (font[0], -min(font[1] * 2, round(font[1] * self._pixels_per_point)), *font[2:])
+        font = (font[0], -(font[1] + 6), *font[2:])
         item = self.create_text(x, y, text=text, fill=color, font=font, anchor=anchor)
         left, _, right, _ = self.bbox(item)
         if width and right - left > width - 4:
@@ -180,9 +181,27 @@ class PetPanel(tk.Canvas):
         opt = button.options
         if button.command:
             self.bounds[button] = (x, y, x + width, y + height)
-        self.create_rectangle(x, y, x + width, y + height, fill=opt["bg"], outline="")
-        color = "#939ca9" if opt["state"] == "disabled" else opt["fg"]
-        self._text(x + width / 2, y + height / 2, opt["text"], color, opt["font"], width=width)
+        disabled = opt["state"] == "disabled"
+        text = opt["text"]
+        fg = "#939fb3" if disabled else opt["fg"]
+        fill = BG if disabled else opt["bg"]
+        center = y + height / 2
+        if button in self.app._toggle_btns.values():
+            on = opt["checked"]
+            box(self, x, y, x + width, y + height, BG, 9)
+            label(self, x + 12, center, text, 14, SUB)
+            right = x + width - 12
+            switch = icon(self, "on" if on else "off", VIOLET if on else "#bdc7da", 34)
+            self.create_image(right - 17, center, image=switch)
+            return
+        if not button.command:
+            box(self, x, y, x + width, y + height, fill, 13)
+            label(self, x + width / 2, center, text, 13, fg, anchor="center")
+            return
+        box(self, x, y, x + width, y + height, fill, 9)
+        self._text(
+            x + width / 2, center, text, fg, (FONT, 8 if width < 94 else 9, *opt["font"][2:]), width=width - 4
+        )
 
     def _row(self, buttons, x, y, width, height, cols, gap=6):
         step = (width + gap) / cols
@@ -220,96 +239,105 @@ class PetPanel(tk.Canvas):
 
     def _left(self, h):
         a = self.app
-        font = "Microsoft YaHei UI"
-        body, bold = (font, 8), (font, 9, "bold")
-        dark, muted = "#0f172a", "#64748b"
-        # Reserve space for all six presets even at the minimum window height.
-        compact = h < 650
-        hero_h, q_h = (176, 142) if compact else (195, 155)
-        top = 16
-        q_top = top + hero_h + 8
-        combos = q_top + q_h + 8
-        for key, y, height, color in (("qingxue", top, hero_h, "#4f46e5"), ("qianxiao", q_top, q_h, "#be185d")):
-            active = key == a.control_pet
-            self.create_rectangle(
-                20,
-                y,
-                520,
-                y + height,
-                fill="white",
-                outline=color if active else "#dde3ee",
-                width=2 if active else 1,
+        outer = 24
+        end = 496
+        compact = h < 665
+        card_h = 151 if compact else 166
+        cards = [
+            ("qingxue", self.qingxue, a.pet_status_pill, a.pet_start_btn, a.pet_stop_btn),
+            ("qianxiao", self.qianxiao, a.qianxiao_status, a.qianxiao_start, a.qianxiao_stop),
+        ]
+        for i, (key, portrait, status, start, stop) in enumerate(cards):
+            top = 22 + i * (card_h + 14)
+            selected = a.control_pet == key
+            box(
+                self,
+                outer,
+                top,
+                end,
+                top + card_h,
+                "white",
+                16,
+                VIOLET if selected else LINE,
+                2 if selected else 1,
             )
-            self.bounds[a.pet_cards[key]] = (20, y, 520, y + height)
-        self.create_rectangle(35, 38, 143, 146, fill="#eff6ff", outline="#bfdbfe")
-        if self.qingxue:
-            self.create_image(89, 92, image=self.qingxue)
-        self._text(157, 41, "顾晴雪", dark, (font, 12, "bold"), "w")
-        self._button(a.pet_status_pill, 405, 28, 99, 28)
-        for i, text in enumerate(
-            ("60FPS Live2D 桌宠 · 键鼠敲击同步", "7 套服装 × 5 套手绘桌台 · 全身巡逻双形态")
-        ):
-            self._text(157, 70 + i * 21, text, muted, body, "w", 348)
-        self._button(a.pet_start_btn, 157, 111, 149, 36 if compact else 42)
-        self._button(a.pet_stop_btn, 314, 111, 138, 36 if compact else 42)
-        mode_y = 153 if compact else 161
-        self._row(a._pet_view_btns.values(), 37, mode_y, 466, top + hero_h - mode_y - 7, 2)
+            self.bounds[a.pet_cards[key]] = (outer, top, end, top + card_h)
+            tint = "#fff0f5" if i else "#e9f4ff"
+            spot = "#f7c7dd" if i else "#c2defb"
+            box(self, 40, top + 16, 151, top + card_h - 16, tint, 12)
+            for off, dy, size in ((52, 24, 4), (136, 36, 3), (63, card_h - 28, 3), (134, card_h - 31, 5)):
+                self.create_oval(
+                    off - size, top + dy - size, off + size, top + dy + size, fill=spot, outline=""
+                )
+            if portrait:
+                self.create_image(95, top + card_h / 2, image=portrait)
+            label(self, 168, top + 34, a.pet_cards[key].cget("text"), 20, INK, True)
+            self._button(status, 238, top + 21, 66, 26)
+            self._button(start, 318, top + 16, 94, 36)
+            self._button(stop, 419, top + 16, 60, 36)
+            row_y = top + card_h - 52
+            if i:
+                self._row([*a.qianxiao_modes.values(), a.patrol_now], 168, row_y, 311, 36, 3, 5)
+                self._row(a.qianxiao_outfits, 168, top + card_h / 2 - 16, 248, 32, 3, 4)
+                self._button(a.more, 420, top + card_h / 2 - 16, 59, 32)
+            else:
+                label(self, 168, top + card_h / 2, "7 套服装    ·    5 款桌台    ·    键鼠同步", 14, SUB)
+                self._row(a._pet_view_btns.values(), 168, row_y, 311, 36, 2, 6)
 
-        self.create_rectangle(33, q_top + 40, 105, q_top + 112, fill="#fff1f5", outline="")
-        if self.qianxiao:
-            self.create_image(69, q_top + 76, image=self.qianxiao)
-        self._text(118, q_top + 29, "千筱", dark, (font, 12, "bold"), "w")
-        self._button(a.qianxiao_status, 190, q_top + 14, 78, 30)
-        self._button(a.qianxiao_start, 324, q_top + 9, 106, 39)
-        self._button(a.qianxiao_stop, 436, q_top + 9, 70, 39)
-        self._row(a.qianxiao_outfits, 119, q_top + 54, 306, 36 if compact else 42, 3, 4)
-        self._button(a.more, 430, q_top + 54, 76, 36 if compact else 42)
-        self._row([*a.qianxiao_modes.values(), a.patrol_now], 119, q_top + q_h - 48, 387, 40, 3, 4)
-
-        self.create_rectangle(20, combos, 520, h - 16, fill="white", outline="#dde3ee")
-        self._text(35, combos + 24, "✨ 一键套装联动（点击同步换光标 + 服装 + 桌台）", dark, bold, "w", 470)
+        combos = 22 + 2 * (card_h + 14)
+        box(self, outer, combos, end, h - 22, "white", 16, LINE)
+        self.create_image(53, combos + 29, image=icon(self, "link", VIOLET, 20))
+        label(self, 72, combos + 29, "联动套装", 18, INK, True)
+        label(self, end - 18, combos + 29, "同步切换光标、服装和桌台", 13, MUTED, anchor="e")
         rows = (len(a.combo_buttons) + 1) // 2
-        step = (h - 24 - combos - 47) / rows
+        step = (h - 30 - combos - 55) / rows
         for idx, (button, combo) in enumerate(a.combo_buttons):
             row, col = divmod(idx, 2)
-            x, y = 38 + 236 * col, combos + 47 + row * step
+            x, y = 40 + 224 * col, combos + 54 + row * step
+            bottom = y + step - 8
+            middle = (y + bottom) / 2
             accent = combo["accent"]
-            self.bounds[button] = (x, y, x + 228, y + step - 5)
-            self.create_rectangle(x, y, x + 228, y + step - 5, fill="#eef2f8", outline="#dde3ee")
-            self.create_rectangle(x, y, x + 228, y + 4, fill=accent, outline="")
-            ty = y + 20 if step >= 60 else y + step / 2
-            self._text(x + 6, ty, combo["name"], accent, bold, "w", 145)
-            self.create_rectangle(x + 158, ty - 13, x + 221, ty + 13, fill=accent, outline="")
-            self._text(x + 189, ty, "套用 ›", "white", (font, 8, "bold"))
-            if step >= 60:
-                self._text(x + 6, ty + 24, combo["desc"], "#475569", body, "w", 216)
+            self.bounds[button] = (x, y, x + 216, bottom)
+            box(self, x, y, x + 216, bottom, BG, 10)
+            glyph, title = combo["name"].split(" ", 1)
+            header_y = middle - 11 if step >= 54 else middle
+            if self.emoji:
+                self.create_image(x + 20, header_y, image=self._icon(glyph, accent))
+            label(self, x + 38, header_y, title, 15, INK, True)
+            self.create_image(x + 195, header_y, image=icon(self, "arrow", MUTED, 16))
+            if step >= 54:
+                label(self, x + 11, middle + 12, combo["desc"], 13, SUB, limit=194)
 
     def _right(self, w, h):
         a = self.app
-        font = "Microsoft YaHei UI"
-        x, width = 556, w - 598
-        self.create_rectangle(534, 16, w - 20, h - 16, fill="white", outline="#dde3ee")
-        self._text(x, 51, "当前控制", "#0f172a", (font, 9, "bold"), "w")
+        x = 536
+        width = w - x - 46
+        box(self, 512, 22, w - 24, h - 22, "white", 16, LINE)
+        label(self, x, 60, "角色控制", 21, INK, True)
+        label(self, x + 102, 61, "当前 · " + a.pet_cards[a.control_pet].cget("text"), 14, VIOLET)
         for i, button in enumerate(a.pet_selectors.values()):
-            button.place(x=x + 90 + i * 94, y=31, width=88, height=40)
+            button.place(x=w - 236 + i * 96, y=41, width=92, height=38)
+        self.create_line(x, 97, w - 46, 97, fill=LINE)
 
-        # Reserve two outfit rows for Qingxue and keep the footer reachable.
-        row_h = min(46, (h - 32 - 66 - 56 - 4 * 36 - 5 * 9 - 12) // 7)
-        y = 83
-        groups = (
-            ("", a._outfit_btns, 4),
-            ("🖥 手绘桌台皮肤（5 套）", a._skin_btns, 5),
-            ("🔍 桌宠显示大小", a._pet_scale_btns, 4),
-            ("🎭 快捷互动动作", a._action_btns, 5),
-            ("⚙ 行为与显示开关", a._toggle_btns, 3),
-        )
-        for heading, buttons, cols in groups:
-            if heading:
-                self._text(x, y + 16, heading, "#0f172a", (font, 9, "bold"), "w")
-                y += 36
-            self._row(buttons.values(), x, y, width, row_h, cols)
+        groups = [
+            ("角色服装", a._outfit_btns, min(4, len(a._outfit_btns))),
+            ("桌台皮肤", a._skin_btns, 5),
+            ("显示大小", a._pet_scale_btns, 4),
+            ("快捷互动", a._action_btns, 5),
+            ("行为与显示", a._toggle_btns, 3),
+        ]
+        y = 104
+        nrows = sum((len(group) + cols - 1) // cols for _, group, cols in groups)
+        free = h - 104 - 92
+        heading = min(45, int((free - 34 * nrows - 12) / 5))
+        row_h = min(48, (free - heading * 5 - 6 * (nrows - 5)) / nrows)
+        for title, buttons, cols in groups:
+            label(self, x, y + heading * 0.53, title, 16, INK, True)
+            y += heading
+            self._row(buttons.values(), x, y, width, row_h, cols, 7)
             rows = (len(buttons) + cols - 1) // cols
-            y += rows * row_h + (rows - 1) * 6 + 9
-        self._button(a.folder_button, x, h - 68, 196, 36)
+            y += rows * row_h + (rows - 1) * 7
+        self.create_line(x, h - 81, w - 46, h - 81, fill=LINE)
+        self._button(a.folder_button, x, h - 70, 173, 36)
         if a.control_pet == "qingxue":
-            self._button(a._legacy_button, x + width - 218, h - 68, 218, 36)
+            self._button(a._legacy_button, w - 244, h - 70, 198, 36)

@@ -1,4 +1,5 @@
 """Windows UI tests. Never apply a cursor theme or launch a pet."""
+
 import gc
 import time
 import unittest
@@ -9,10 +10,7 @@ import app
 
 class WindowStartupTest(unittest.TestCase):
     def setUp(self):
-        themes = [
-            app.ce.CursorTheme(f"theme_{i}", f"Theme {i}", "Preview", "builtin")
-            for i in range(24)
-        ]
+        themes = [app.ce.CursorTheme(f"theme_{i}", f"Theme {i}", "Preview", "builtin") for i in range(24)]
         themes[1].id = "builtin_02_qianxiao"
         for stub in (
             patch.object(app, "ensure_builtin_themes"),
@@ -43,6 +41,76 @@ class WindowStartupTest(unittest.TestCase):
                 return
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.025)
+
+    def test_search_preview_and_shortcuts(self):
+        ui = self.ui
+        self.settle()
+        ui._select_pet("qingxue")
+        ui.query.set("builtin_02")
+        ui._select_result(None)
+        self.settle()
+        self.assertEqual([t.id for t in ui.filtered_themes], ["builtin_02_qianxiao"])
+        self.assertEqual(ui.control_pet, "qianxiao")
+        self.assertEqual(ui.insp_title.cget("text"), "Theme 1")
+        self.assertTrue(ui.link_buttons["full_pet"].winfo_ismapped())
+        # Filtering must never apply a cursor or start a pet.
+        with patch.object(app.ce, "apply_cursor_mapping") as apply_cursor:
+            ui.query.set("missing")
+            ui._select_result(None)
+            self.settle()
+            self.assertIsNone(ui.selected_theme)
+            self.assertTrue(ui.insp_apply_btn.disabled)
+            ui.insp_apply_btn.invoke()
+            apply_cursor.assert_not_called()
+        ui.clear_search.invoke()
+        ui._select_result(None)
+        self.settle()
+        self.assertEqual(len(ui.filtered_themes), 24)
+        self.assertFalse(ui.insp_apply_btn.disabled)
+        ui._select_theme(next(t for t in ui.themes if t.id == "theme_0"))
+        self.settle()
+        self.assertFalse(ui.link_buttons["full_pet"].winfo_ismapped())
+        ui._switch_view("pet")
+        ui._find_theme(None)
+        self.assertEqual(ui.current_view, "cursor")
+        ui.geometry("1100x740+5000+5000")
+        self.settle()
+        cell = ui._test_cells[0]
+        self.assertLessEqual(cell.winfo_y() + cell.winfo_height(), ui.insp_apply_btn.winfo_y())
+        self.assertLess(ui.delete_btn.winfo_y() + ui.delete_btn.winfo_height(), ui.inspector.winfo_height())
+        self.assertTrue(ui._card_widgets[ui.themes[0].id].winfo_ismapped())
+
+    def test_card_preview_apply_and_patrol_are_distinct(self):
+        ui = self.ui
+        self.settle()
+        ui._select_pet("qingxue")
+        card = ui._card_widgets["builtin_02_qianxiao"]
+
+        def click(x, y):
+            for event in ("<ButtonPress-1>", "<ButtonRelease-1>"):
+                card.event_generate(event, x=int(x), y=int(y))
+            self.settle()
+
+        def click_action(action):
+            x, y, r, b, _ = next(rect for rect in card.targets if rect[-1] is action)
+            click((x + r) / 2, (y + b) / 2)
+
+        with (
+            patch.object(app.ce, "apply_cursor_mapping", return_value=True) as apply_cursor,
+            patch.object(app.pb, "control_qianxiao", return_value=True) as sent,
+            patch.object(app.pb, "send_pet_commands") as qingxue,
+        ):
+            click(50, 50)
+            self.assertEqual(ui.control_pet, "qianxiao")
+            apply_cursor.assert_not_called()
+            click_action(card.apply)
+            apply_cursor.assert_called_once()
+            sent.assert_not_called()
+            click_action(card.patrol)
+            self.assertEqual(apply_cursor.call_count, 2)
+            ui._latest_pet_job.result(timeout=2)
+            sent.assert_called_once_with(app.pb.IDM_VIEW_FULL_PET, app.pb.IDM_PATROL_NOW)
+            qingxue.assert_not_called()
 
     def test_open_before_idle_preparation(self):
         ui = self.ui

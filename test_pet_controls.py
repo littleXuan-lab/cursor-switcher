@@ -19,7 +19,7 @@ class PetControlsTest(unittest.TestCase):
         self.addCleanup(self.close)
         self.ui = ui
         ui.current_view = "pet"
-        ui._nav_btns = {"pet": tk.Button(ui)}
+        ui._nav_btns = {"pet": app.Action(ui, "桌面宠物", lambda: None)}
         ui.status_label = tk.Label(ui)
         ui.pet_page = tk.Frame(ui)
         for name, value in (("get_pet_hwnd", 101), ("qianxiao_hwnd", 102),

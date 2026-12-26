@@ -6,43 +6,61 @@ Windows 桌面美化二合一工具：25 套鼠标主题一键秒换 + 内置 60
 from __future__ import annotations
 
 import ctypes
-from concurrent.futures import ThreadPoolExecutor
-from functools import partial
 import os
 import subprocess
-import sys
 import tkinter as tk
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Dict, List, Optional
 
-from PIL import Image, ImageTk
+from PIL import ImageTk
 
 import cursor_engine as ce
 import pet_bridge as pb
 from pet_panel import PanelButton, PetPanel
 from theme_generator import ensure_builtin_themes
+from ui_style import (
+    BG,
+    FONT,
+    GREEN,
+    INK,
+    LINE,
+    MINT,
+    MUTED,
+    SOFT,
+    SUB,
+    TINT,
+    VIOLET,
+    Action,
+    ThemeCard,
+    box,
+    font,
+    icon,
+    label,
+)
 
 APP_DIR = Path(__file__).resolve().parent
 THEMES_DIR = APP_DIR / "themes"
 BACKUP_FILE = APP_DIR / "backup" / "original_cursors.json"
 
-# 现代浅色配色体系（Slate + Indigo）
-BG_APP = "#f4f6fb"
-BG_SURFACE = "#ffffff"
-BG_SUBTLE = "#eef2f8"
-BORDER_COLOR = "#dde3ee"
-BORDER_ACTIVE = "#4f46e5"
-TEXT_PRIMARY = "#0f172a"
-TEXT_SECONDARY = "#475569"
-TEXT_MUTED = "#64748b"
-PRIMARY = "#4f46e5"
-PRIMARY_HOVER = "#4338ca"
-SUCCESS = "#10b981"
-SUCCESS_BG = "#ecfdf5"
-DANGER = "#ef4444"
-
-FONT_FAMILY = "Microsoft YaHei UI"
+BG_APP = BG
+BG_SUBTLE = SOFT
+TEXT_PRIMARY = INK
+TEXT_SECONDARY = SUB
+TEXT_MUTED = MUTED
+PRIMARY = VIOLET
+SUCCESS_BG = MINT
+DANGER = "#c93d54"
+FONT_FAMILY = FONT
+CATEGORIES = {
+    "all": "全部",
+    "opensource": "开源精选",
+    "builtin": "内置原创",
+    "system": "系统自带",
+    "custom": "本地导入",
+}
 
 # Only the two built-in character themes have a matching desktop pet.
 PET_THEMES = {"builtin_01_qingxue": "qingxue", "builtin_02_qianxiao": "qianxiao"}
@@ -89,12 +107,12 @@ class CursorSwitcherApp(tk.Tk):
         self._ani_frames_cache: Dict[str, List[ImageTk.PhotoImage]] = {}
         self._insp_ani_roles: Dict[str, List[ImageTk.PhotoImage]] = {}
         self._insp_ani_tick: int = 0
-        self._card_widgets: Dict[str, tk.Frame] = {}
+        self._card_widgets: Dict[str, ThemeCard] = {}
         self._card_timer = None
         self._presented = False
         self._pending_cards = []
         self._grid_rows = 0
-        self._card_height = 166 + round(self.winfo_fpixels("1i") * 0.70)
+        self._card_height = 200
 
         self._setup_window_icon()
         self._setup_styles()
@@ -134,27 +152,35 @@ class CursorSwitcherApp(tk.Tk):
         finally:
             self._painting = False
 
-    def _setup_window_icon(self) -> None:
-        try:
-            # 使用内置赛博霓虹箭头作为窗口图标
-            arrow_cur = THEMES_DIR / "builtin_cyber_neon" / "Arrow.cur"
-            if arrow_cur.exists():
-                im = ce.load_cursor_preview(str(arrow_cur), size=32)
-                if im:
-                    self._icon_photo = ImageTk.PhotoImage(im)
-                    self.iconphoto(True, self._icon_photo)
-        except Exception:
-            pass
+    def _setup_window_icon(self):
+        self.iconphoto(True, icon(self, "logo", size=48))
 
     def _setup_styles(self) -> None:
         style = ttk.Style(self)
         style.theme_use("clam")
+        style.layout(
+            "Vertical.TScrollbar",
+            [
+                (
+                    "Vertical.Scrollbar.trough",
+                    {
+                        "sticky": "ns",
+                        "children": [("Vertical.Scrollbar.thumb", {"sticky": "nswe", "expand": True})],
+                    },
+                )
+            ],
+        )
         style.configure(
             "Vertical.TScrollbar",
-            background="#cbd5e1",
+            background="#cbd4e4",
+            bordercolor=BG,
+            gripcount=0,
             troughcolor=BG_APP,
             borderwidth=0,
-            arrowsize=12,
+            arrowsize=9,
+            arrowcolor=BG,
+            lightcolor=BG,
+            darkcolor=BG,
         )
 
     def _get_cursor_photo(self, path: str, size: int = 34) -> Optional[ImageTk.PhotoImage]:
@@ -195,326 +221,201 @@ class CursorSwitcherApp(tk.Tk):
     # UI 布局构建
     # ==========================================================================
 
-    def _build_ui(self) -> None:
-        # 1. 顶部栏（自适应高度，兼容 125% / 150% HiDPI 缩放）
-        header = tk.Frame(self, bg=BG_SURFACE)
-        header.pack(fill="x", side="top")
-
-        tk.Frame(self, bg=BORDER_COLOR, height=1).pack(fill="x", side="top")
-
-        left_box = tk.Frame(header, bg=BG_SURFACE)
-        left_box.pack(side="left", padx=(20, 10), pady=12)
-
-        title_row = tk.Frame(left_box, bg=BG_SURFACE)
-        title_row.pack(anchor="w")
-        tk.Label(
-            title_row,
-            text="灵动桌面",
-            font=(FONT_FAMILY, 13, "bold"),
-            fg=TEXT_PRIMARY,
-            bg=BG_SURFACE,
-        ).pack(side="left")
-
-        # 顶层视图切换：鼠标样式 / 桌面宠物
-        nav_wrap = tk.Frame(title_row, bg=BG_SUBTLE, padx=3, pady=3)
-        nav_wrap.pack(side="left", padx=(12, 8))
-        self._nav_btns: Dict[str, tk.Button] = {}
-        for vkey, vlabel in (("cursor", "🖱 鼠标样式"), ("pet", "🐾 桌面宠物")):
-            nb = tk.Button(
-                nav_wrap,
-                text=vlabel,
-                font=(FONT_FAMILY, 9, "bold"),
-                relief="flat",
-                bd=0,
-                padx=10,
-                pady=3,
-                cursor="hand2",
-                command=lambda v=vkey: self._switch_view(v),
+    def _build_ui(self):
+        header = tk.Frame(self, bg="white", height=72)
+        header.pack(fill="x")
+        header.pack_propagate(False)
+        tk.Frame(self, bg=LINE, height=1).pack(fill="x")
+        brand = tk.Label(
+            header,
+            image=icon(self, "logo", size=38),
+            text="  DeskVibe",
+            compound="left",
+            bg="white",
+            fg=INK,
+            font=("Segoe UI", -24, "bold"),
+        )
+        brand.pack(side="left", padx=(26, 32))
+        self._nav_btns = {}
+        for key, name, glyph in (("cursor", "鼠标样式", "cursor"), ("pet", "桌面宠物", "paw")):
+            nav = Action(
+                header,
+                name,
+                partial(self._switch_view, key),
+                138,
+                72,
+                glyph=glyph,
+                fill="white",
+                weight=True,
+                size=16,
+                nav=True,
             )
-            nb.pack(side="left", padx=2)
-            self._nav_btns[vkey] = nb
+            nav.pack(side="left", padx=2)
+            self._nav_btns[key] = nav
 
+        self.import_btn = Action(
+            header,
+            "导入光标包",
+            self._show_import_menu,
+            141,
+            40,
+            glyph="plus",
+            ink="white",
+            fill=PRIMARY,
+            weight=True,
+        )
+        self.import_btn.pack(side="right", padx=(8, 26))
+        self.restore_btn = Action(
+            header, "恢复默认", self._show_restore_menu, 115, 40, glyph="restore", fill="white", edge=LINE
+        )
+        self.restore_btn.pack(side="right")
         self.active_badge = tk.Label(
-            title_row,
-            text="当前：读取中...",
-            font=(FONT_FAMILY, 8),
-            fg=PRIMARY,
-            bg="#eef2ff",
-            padx=8,
-            pady=2,
+            header, font=font(14), bg="white", fg=GREEN, image=icon(self, "dot", GREEN, 15), compound="left"
         )
-        self.active_badge.pack(side="left")
+        self.active_badge.pack(side="right", padx=14)
 
-        tk.Label(
-            left_box,
-            text="25 套鼠标主题 · 晴雪与千筱支持一键联动",
-            font=(FONT_FAMILY, 8),
-            fg=TEXT_MUTED,
-            bg=BG_SURFACE,
-        ).pack(anchor="w", pady=(4, 0))
-
-        # 右侧操作按钮组
-        right_box = tk.Frame(header, bg=BG_SURFACE)
-        right_box.pack(side="right", padx=(8, 20), pady=12)
-
-        # 指针尺寸快速切换
-        size_wrap = tk.Frame(right_box, bg=BG_SUBTLE, padx=4, pady=3)
-        size_wrap.pack(side="left", padx=(0, 8))
-        tk.Label(
-            size_wrap,
-            text="尺寸",
-            font=(FONT_FAMILY, 8),
-            fg=TEXT_SECONDARY,
-            bg=BG_SUBTLE,
-            padx=5,
-        ).pack(side="left")
-
-        self._size_btns: Dict[int, tk.Button] = {}
-        for px, lbl in ((32, "标准"), (48, "中号"), (64, "大号")):
-            btn = tk.Button(
-                size_wrap,
-                text=lbl,
-                font=(FONT_FAMILY, 8),
-                relief="flat",
-                bd=0,
-                padx=8,
-                pady=3,
-                cursor="hand2",
-                command=lambda s=px: self._on_change_size(s),
-            )
-            btn.pack(side="left", padx=2)
-            self._size_btns[px] = btn
-
-        # 导入按钮（支持文件夹 / .inf）
-        self.import_btn = tk.Button(
-            right_box,
-            text="+ 导入光标包",
-            font=(FONT_FAMILY, 9, "bold"),
-            bg=PRIMARY,
-            fg="#ffffff",
-            activebackground=PRIMARY_HOVER,
-            activeforeground="#ffffff",
-            relief="flat",
-            bd=0,
-            padx=12,
-            pady=6,
-            cursor="hand2",
-            command=self._show_import_menu,
+        status = tk.Frame(self, bg="white", height=36)
+        status.pack(side="bottom", fill="x")
+        status.pack_propagate(False)
+        tk.Frame(self, bg=LINE, height=1).pack(side="bottom", fill="x")
+        self.status_label = tk.Label(
+            status,
+            text="  就绪",
+            image=icon(self, "check", GREEN, 16),
+            compound="left",
+            font=font(13),
+            fg=SUB,
+            bg="white",
+            anchor="w",
         )
-        self.import_btn.pack(side="left", padx=(0, 8))
-
-        # 恢复按钮（Windows 默认 / 原始备份）
-        self.restore_btn = tk.Button(
-            right_box,
-            text="↩ 恢复默认",
-            font=(FONT_FAMILY, 9),
-            bg=BG_SUBTLE,
-            fg=TEXT_PRIMARY,
-            activebackground="#e2e8f0",
-            relief="flat",
-            bd=0,
-            padx=11,
-            pady=6,
-            cursor="hand2",
-            command=self._show_restore_menu,
-        )
-        self.restore_btn.pack(side="left")
-        # At narrow widths, keep primary actions reachable before showing the theme badge.
-        def fit_badge(event):
-            if event.width < 1220:
-                self.active_badge.pack_forget()
-            elif not self.active_badge.winfo_manager():
-                self.active_badge.pack(side="left")
-        header.bind("<Configure>", fit_badge)
-
-        # 2. 主内容容器（在「鼠标样式」与「桌面宠物」两页之间切换）
-        self.page_host = tk.Frame(self, bg=BG_APP)
+        self.status_label.pack(side="left", padx=24, fill="x", expand=True)
+        self.footer_hint = tk.Label(status, font=font(13), fg=MUTED, bg="white")
+        self.footer_hint.pack(side="right", padx=24)
+        self.page_host = tk.Frame(self, bg=BG)
         self.page_host.pack(fill="both", expand=True)
-
-        # 页面 A：鼠标样式切换器
         self.cursor_page = self._make_page("cursor")
         self.cursor_page.place(x=0, y=0, relwidth=1, relheight=1)
-        body = self.cursor_page
+        self.inspector = tk.Canvas(self.cursor_page, bg=BG, width=396, bd=0, highlightthickness=0)
+        self.inspector.pack(side="right", fill="y", padx=(12, 24), pady=22)
+        self._build_inspector()
+        left = tk.Frame(self.cursor_page, bg=BG)
+        left.pack(side="left", fill="both", expand=True, padx=(18, 0), pady=(19, 12))
+        tools = tk.Frame(left, bg=BG, height=46)
+        tools.pack(fill="x", padx=(7, 15))
+        tools.pack_propagate(False)
+        tk.Label(tools, text="主题库", bg=BG, fg=INK, font=font(24, True)).pack(side="left")
+        self.result_count = tk.Label(tools, bg=BG, fg=MUTED, font=font(14))
+        self.result_count.pack(side="left", padx=10)
+        search = tk.Canvas(tools, width=262, height=40, bg=BG, bd=0, highlightthickness=0)
+        search.pack(side="right")
+        border = box(search, 1, 1, 261, 39, "white", 10, LINE)
+        search.create_image(21, 20, image=icon(self, "search", MUTED))
+        self.query = tk.StringVar(self)
+        self.search = tk.Entry(
+            search,
+            relief="flat",
+            bd=0,
+            font=font(14),
+            fg=INK,
+            bg="white",
+            insertbackground=PRIMARY,
+            textvariable=self.query,
+        )
+        self.search.place(x=40, y=5, width=181, height=30)
+        self.hint = tk.Label(search, text="搜索主题", fg=MUTED, bg="white", font=font(14), cursor="xterm")
+        self.hint.place(x=38, y=5, height=30)
+        self.hint.bind("<Button-1>", lambda e: self.search.focus_set())
+        self.clear_search = Action(search, "", lambda: self.query.set(""), 32, 32, glyph="close", fill="white")
+        self.search.bind(
+            "<FocusIn>", lambda e: (self.hint.place_forget(), search.itemconfigure(border, outline=PRIMARY))
+        )
+        self.search.bind(
+            "<FocusOut>", lambda e: (self._search_hint(), search.itemconfigure(border, outline=LINE))
+        )
+        self.search.bind("<Escape>", lambda e: (self.query.set(""), self.focus_set()))
+        self.search.bind("<Return>", self._select_result)
+        self.bind("<Control-f>", self._find_theme)
+        self._search_timer = None
+        self.query.trace_add("write", self._on_search)
 
-        # 左侧区域
-        left_pane = tk.Frame(body, bg=BG_APP)
-        left_pane.pack(side="left", fill="both", expand=True, padx=(20, 10), pady=16)
-
-        # 分类筛选栏
-        filter_bar = tk.Frame(left_pane, bg=BG_APP)
-        filter_bar.pack(fill="x", pady=(0, 12))
-
-        self._tab_btns: Dict[str, tk.Button] = {}
-        for cat_key, cat_label in (
-            ("all", "全部"),
-            ("opensource", "开源精选"),
-            ("builtin", "内置原创"),
-            ("system", "系统自带"),
-            ("custom", "本地导入"),
-        ):
-            b = tk.Button(
-                filter_bar,
-                text=cat_label,
-                font=(FONT_FAMILY, 9),
-                relief="flat",
-                bd=0,
-                padx=11,
-                pady=5,
-                cursor="hand2",
-                command=lambda k=cat_key: self._set_category(k),
+        filters = tk.Frame(left, bg=BG)
+        filters.pack(fill="x", padx=6, pady=(9, 10))
+        self._tab_btns = {}
+        for key, title in CATEGORIES.items():
+            button = Action(
+                filters,
+                title,
+                partial(self._set_category, key),
+                85 if key == "all" else 116,
+                35,
+                base=BG,
+                fill=BG,
             )
-            b.pack(side="left", padx=(0, 6))
-            self._tab_btns[cat_key] = b
-
-        # 可滚动卡片容器
-        scroll_host = tk.Frame(left_pane, bg=BG_APP)
+            button.pack(side="left", padx=(0, 3))
+            self._tab_btns[key] = button
+        scroll_host = tk.Frame(left, bg=BG)
         scroll_host.pack(fill="both", expand=True)
-
-        self.canvas = tk.Canvas(scroll_host, bg=BG_APP, highlightthickness=0, bd=0)
-        self.vscroll = ttk.Scrollbar(
-            scroll_host, orient="vertical", command=self.canvas.yview
-        )
-        self.cards_frame = tk.Frame(self.canvas, bg=BG_APP)
-        self._canvas_window = self.canvas.create_window(
-            (0, 0), window=self.cards_frame, anchor="nw"
-        )
+        self.canvas = tk.Canvas(scroll_host, bg=BG, highlightthickness=0, bd=0, yscrollincrement=28)
+        self.vscroll = ttk.Scrollbar(scroll_host, orient="vertical", command=self.canvas.yview)
+        self.cards_frame = tk.Frame(self.canvas, bg=BG)
+        self._canvas_window = self.canvas.create_window((0, 0), window=self.cards_frame, anchor="nw")
         self.canvas.configure(yscrollcommand=self._on_scroll)
-
-        self.canvas.pack(side="left", fill="both", expand=True)
         self.vscroll.pack(side="right", fill="y")
-
+        self.canvas.pack(side="left", fill="both", expand=True)
         self.cards_frame.bind(
-            "<Configure>",
-            lambda _e: self.canvas.configure(scrollregion=self.canvas.bbox("all")),
+            "<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all"))
         )
         self.canvas.bind("<Configure>", self._on_canvas_resize)
         self.bind_all("<MouseWheel>", self._on_mousewheel)
-
-        # 右侧详情面板
-        self.inspector = tk.Frame(
-            body,
-            bg=BG_SURFACE,
-            width=410,
-            highlightbackground=BORDER_COLOR,
-            highlightthickness=1,
-        )
-        self.inspector.pack(side="right", fill="y", padx=(8, 20), pady=16)
-        self.inspector.pack_propagate(False)
-
-        self._build_inspector()
-
-        # 页面 B：桌面宠物控制台
         self.pet_page = self._make_page("pet")
         self._init_pet_state()
         self._update_nav_styles()
 
-        # 3. 底部状态栏
-        status_bar = tk.Frame(self, bg=BG_SURFACE, height=34)
-        status_bar.pack(fill="x", side="bottom", before=self.page_host)
-        status_bar.pack_propagate(False)
-        tk.Frame(self, bg=BORDER_COLOR, height=1).pack(fill="x", side="bottom", before=self.page_host)
+    def _find_theme(self, event):
+        self._switch_view("cursor")
+        self.search.focus_set()
+        self.search.selection_range(0, "end")
+        return "break"
 
-        self.status_label = tk.Label(
-            status_bar,
-            text="就绪 · 已自动备份你原本的鼠标样式，可随时点击右上角「恢复默认」还原。",
-            font=(FONT_FAMILY, 9),
-            fg=TEXT_SECONDARY,
-            bg=BG_SURFACE,
-            anchor="w",
-        )
-        self.status_label.pack(side="left", padx=20, fill="x", expand=True)
+    def _search_hint(self):
+        if not self.query.get() and self.focus_get() is not self.search:
+            self.hint.place(x=38, y=5, height=30)
+        else:
+            self.hint.place_forget()
 
-        tk.Label(
-            status_bar,
-            text="支持 .cur / .ani / .inf 光标包",
-            font=(FONT_FAMILY, 8),
-            fg=TEXT_MUTED,
-            bg=BG_SURFACE,
-        ).pack(side="right", padx=20)
+    def _on_search(self, *_):
+        self._search_hint()
+        if self.query.get():
+            self.clear_search.place(x=225, y=4)
+        else:
+            self.clear_search.place_forget()
+        if self._search_timer is not None:
+            self.after_cancel(self._search_timer)
+        self._search_timer = self.after(110, self._apply_search)
 
-    def _build_inspector(self) -> None:
-        pad = tk.Frame(self.inspector, bg=BG_SURFACE)
-        pad.pack(fill="both", expand=True, padx=18, pady=16)
+    def _select_result(self, event):
+        if self._search_timer is not None:
+            self.after_cancel(self._search_timer)
+            self._apply_search()
+        if self.filtered_themes:
+            self._select_theme(self.filtered_themes[0])
 
-        # 标题与简介
-        head_row = tk.Frame(pad, bg=BG_SURFACE)
-        head_row.pack(fill="x")
-        self.insp_title = tk.Label(
-            head_row,
-            text="请选择一个主题",
-            font=(FONT_FAMILY, 13, "bold"),
-            fg=TEXT_PRIMARY,
-            bg=BG_SURFACE,
-        )
-        self.insp_title.pack(side="left")
+    def _apply_search(self):
+        self._search_timer = None
+        self._set_category(self.current_category)
 
-        self.insp_tag = tk.Label(
-            head_row,
-            text="",
-            font=(FONT_FAMILY, 8),
-            fg=TEXT_SECONDARY,
-            bg=BG_SUBTLE,
-            padx=8,
-            pady=2,
-        )
-        self.insp_tag.pack(side="right")
-
+    def _build_inspector(self):
+        pad = self.inspector
+        self.insp_title = tk.Label(pad, font=font(21, True), anchor="w", bg="white", fg=INK)
+        self.insp_title.place(x=23, y=19, width=255, height=34)
+        self.insp_tag = tk.Label(pad, font=font(13, True), bg=TINT, fg=PRIMARY)
+        self.insp_tag.place(x=288, y=23, width=84, height=26)
         self.insp_desc = tk.Label(
-            pad,
-            text="",
-            font=(FONT_FAMILY, 8),
-            fg=TEXT_MUTED,
-            bg=BG_SURFACE,
-            wraplength=360,
-            justify="left",
-            anchor="w",
+            pad, font=font(13), fg=SUB, bg="white", anchor="nw", justify="left", wraplength=350
         )
-        self.insp_desc.pack(fill="x", pady=(4, 10))
-
-        # 主 CTA：一键应用
-        actions = tk.Frame(pad, bg=BG_SURFACE)
-        actions.pack(fill="x", pady=(0, 10))
-        self.insp_apply_btn = tk.Button(
-            actions,
-            text="⚡ 一键应用此主题",
-            font=(FONT_FAMILY, 10, "bold"),
-            bg=PRIMARY,
-            fg="#ffffff",
-            activebackground=PRIMARY_HOVER,
-            activeforeground="#ffffff",
-            relief="flat",
-            bd=0,
-            pady=8,
-            cursor="hand2",
-            command=self._apply_selected_theme,
-        )
-        self.insp_apply_btn.pack(side="left", fill="x", expand=True)
-        self.link_buttons = {}
-        for mode, label in (("bongo_desk", "光标 + 桌台"), ("full_pet", "光标 + 巡逻")):
-            self.link_buttons[mode] = tk.Button(
-                actions, text=label, font=(FONT_FAMILY, 9, "bold"), cursor="hand2",
-                relief="flat", bd=0, padx=4, pady=8,
-                command=lambda m=mode: self._apply_pet_theme(self.selected_theme, m),
-            )
-
-        # 15 种光标完整预览网格（5列 x 3行，高DPI下完整呈现无遮挡）
-        tk.Label(
-            pad,
-            text="全套 15 种光标预览",
-            font=(FONT_FAMILY, 9, "bold"),
-            fg=TEXT_SECONDARY,
-            bg=BG_SURFACE,
-        ).pack(anchor="w", pady=(0, 6))
-
-        # A single double-buffered preview avoids 45 child windows repainting
-        # separately at startup and on restoration from the taskbar.
-        self._role_height = 46 + round(self.winfo_fpixels("1i") / 5)
-        self.grid_stage = tk.Canvas(
-            pad, height=3 * self._role_height + 12, bg=BG_SUBTLE,
-            bd=0, highlightbackground=BORDER_COLOR, highlightthickness=1,
-        )
-        self.grid_stage.pack(fill="x")
-
+        self.insp_desc.place(x=23, y=60, width=350, height=61)
+        self.grid_stage = tk.Canvas(pad, bg=SOFT, bd=0, highlightthickness=0)
+        self.grid_stage.place(x=23, y=153, width=350, height=190)
         short_labels = {
             "Arrow": "正常",
             "Help": "帮助",
@@ -535,91 +436,80 @@ class CursorSwitcherApp(tk.Tk):
         self._role_images = {}
         for role, zh_name in ce.CURSOR_ROLES:
             self._role_images[role] = self.grid_stage.create_image(0, 0)
-            self.grid_stage.create_text(0, 0, text=short_labels.get(role, zh_name),
-                                        font=(FONT_FAMILY, 8), tags=("label", role))
-            self.grid_stage.create_text(0, 0, text="", font=(FONT_FAMILY, 8),
-                                        tags=("label", f"default_{role}"))
+            self.grid_stage.create_text(
+                0, 0, text=short_labels.get(role, zh_name), font=font(13), tags=("label", role)
+            )
+            self.grid_stage.create_text(0, 0, text="", font=font(12), tags=("label", f"default_{role}"))
         self.grid_stage.bind("<Configure>", self._position_roles)
 
-        # 实时悬停体验区
-        tk.Label(
-            pad,
-            text="实时手感测试区（悬停体验当前生效样式）",
-            font=(FONT_FAMILY, 9, "bold"),
-            fg=TEXT_SECONDARY,
-            bg=BG_SURFACE,
-        ).pack(anchor="w", pady=(10, 5))
-
-        test_row = tk.Frame(pad, bg=BG_SURFACE)
-        test_row.pack(fill="x")
-        for idx, (lbl, cur_name) in enumerate(
-            [
-                ("普通", "arrow"),
-                ("手型", "hand2"),
-                ("文本", "xterm"),
-                ("十字", "crosshair"),
-            ]
-        ):
-            box = tk.Label(
-                test_row,
-                text=lbl,
-                font=(FONT_FAMILY, 9),
-                fg=TEXT_PRIMARY,
-                bg=BG_SUBTLE,
-                highlightbackground=BORDER_COLOR,
-                highlightthickness=1,
-                pady=7,
-                cursor=cur_name,
+        self._size_btns = {}
+        for px, name in ((32, "标准"), (48, "中号"), (64, "大号")):
+            self._size_btns[px] = Action(pad, name, partial(self._on_change_size, px), 76, 34)
+        self._test_cells = []
+        for name, cursor in (("普通", "arrow"), ("手型", "hand2"), ("文本", "xterm"), ("十字", "crosshair")):
+            cell = tk.Label(pad, text=name, cursor=cursor, bg=BG, fg=SUB, font=font(14))
+            cell.bind("<Enter>", lambda e: e.widget.configure(bg=TINT, fg=PRIMARY))
+            cell.bind("<Leave>", lambda e: e.widget.configure(bg=BG, fg=SUB))
+            self._test_cells.append(cell)
+        self.insp_apply_btn = Action(
+            pad, "应用主题", self._apply_selected_theme, fill=PRIMARY, ink="white", weight=True
+        )
+        self.link_buttons = {}
+        for mode, text in (("bongo_desk", "光标 + 桌台"), ("full_pet", "光标 + 巡逻")):
+            self.link_buttons[mode] = Action(
+                pad,
+                text,
+                lambda m=mode: self._apply_pet_theme(self.selected_theme, m),
+                fill=TINT,
+                ink=PRIMARY,
+                weight=True,
             )
-            box.grid(row=0, column=idx, sticky="ew", padx=3)
-            test_row.grid_columnconfigure(idx, weight=1)
-
-        # 底部辅助操作
-        util_row = tk.Frame(pad, bg=BG_SURFACE)
-        util_row.pack(fill="x", side="bottom", pady=(14, 0))
-
-        self.open_folder_btn = tk.Button(
-            util_row,
-            text="📂 打开主题目录",
-            font=(FONT_FAMILY, 8),
-            bg=BG_SUBTLE,
-            fg=TEXT_SECONDARY,
-            relief="flat",
-            bd=0,
-            padx=10,
-            pady=5,
-            cursor="hand2",
-            command=self._open_selected_folder,
+        self.open_folder_btn = Action(
+            pad, "打开主题目录", self._open_selected_folder, 150, 36, glyph="folder", fill="white"
         )
-        self.open_folder_btn.pack(side="left")
-
-        self.delete_btn = tk.Button(
-            util_row,
-            text="🗑 删除导入主题",
-            font=(FONT_FAMILY, 8),
-            bg="#fef2f2",
-            fg=DANGER,
-            relief="flat",
-            bd=0,
-            padx=10,
-            pady=5,
-            cursor="hand2",
-            command=self._delete_selected_theme,
+        self.delete_btn = Action(
+            pad, "删除主题", self._delete_selected_theme, 112, 36, glyph="trash", fill="white", ink=DANGER
         )
-        self.delete_btn.pack(side="right")
+        pad.bind("<Configure>", self._layout_inspector)
 
-    # ==========================================================================
-    # 数据加载与卡片渲染
-    # ==========================================================================
+    def _layout_inspector(self, event=None):
+        c = self.inspector
+        w, h = c.winfo_width(), c.winfo_height()
+        if h < 100:
+            return
+        c.delete("all")
+        box(c, 1, 1, w - 2, h - 2, "white", 16, LINE)
+        label(c, 24, 129, "光标预览", 15, INK, True)
+        label(c, w - 24, 129, "15 种状态", 13, MUTED, anchor="e")
+        grid_h = min(334, h - 420)
+        self.grid_stage.place_configure(y=151, height=grid_h)
+        y = 151 + grid_h
+        label(c, 24, y + 36, "指针大小", 15, INK, True)
+        for idx, b in enumerate(self._size_btns.values()):
+            b.place(x=133 + 81 * idx, y=y + 18, width=78, height=36)
+        label(c, 24, y + 81, "悬停测试", 15, INK, True)
+        label(c, w - 24, y + 81, "当前系统光标", 13, MUTED, anchor="e")
+        for idx, b in enumerate(self._test_cells):
+            b.place(x=24 + 89 * idx, y=y + 101, width=82, height=35)
+        c.create_line(24, h - 63, w - 24, h - 63, fill=LINE)
+        linked = self.selected_theme and self.selected_theme.id in PET_THEMES
+        self.insp_apply_btn.place(x=23, y=h - 119, width=108 if linked else 350, height=43)
+        for idx, b in enumerate(self.link_buttons.values()):
+            if linked:
+                b.place(x=137 + 121 * idx, y=h - 119, width=115, height=43)
+            else:
+                b.place_forget()
+        self.open_folder_btn.place(x=13, y=h - 52)
+        self.delete_btn.place(x=w - 137, y=h - 52)
 
     def _position_roles(self, event):
         for idx, (role, item) in enumerate(self._role_images.items()):
             row, col = divmod(idx, 5)
-            x = 7 + (col + 0.5) * (event.width - 14) / 5
-            y = 30 + row * self._role_height
-            self.grid_stage.coords(item, x, y)
-            self.grid_stage.coords(f"default_{role}", x, y)
-            self.grid_stage.coords(role, x, y + 31)
+            x = (col + 0.5) * event.width / 5
+            y = (row + 0.5) * event.height / 3
+            self.grid_stage.coords(item, x, y - 10)
+            self.grid_stage.coords(f"default_{role}", x, y - 10)
+            self.grid_stage.coords(role, x, y + 16)
 
     def _reload_themes(self, select_first: bool = False, select_id: Optional[str] = None) -> None:
         disk_themes = ce.load_themes_from_dir(THEMES_DIR)
@@ -632,12 +522,14 @@ class CursorSwitcherApp(tk.Tk):
         for child in self.cards_frame.winfo_children():
             child.destroy()
         self._card_widgets.clear()
-        self._card_status = {}
         self._empty_card = None
         self.themes = featured_oc + opensource + other_builtin + custom + system
         self._detect_active_theme()
         self._update_tab_counts()
         self._render_cards()
+        if not self.filtered_themes:
+            self._clear_preview()
+            return
 
         if select_id:
             for t in self.themes:
@@ -668,49 +560,59 @@ class CursorSwitcherApp(tk.Tk):
                 break
         if matched:
             self.active_theme_id = matched.id
-            self.active_badge.configure(text=f"当前：{matched.name}", fg="#047857", bg=SUCCESS_BG)
+            self.active_badge.configure(text=f"  使用中  {matched.name[:13]}")
         else:
             self.active_theme_id = None
             label = cur_name or "自定义 / 系统样式"
-            self.active_badge.configure(text=f"当前：{label}", fg=PRIMARY, bg="#eef2ff")
+            self.active_badge.configure(text=f"  使用中  {label[:13]}")
 
         self._refresh_size_buttons()
 
     def _refresh_size_buttons(self) -> None:
         nearest = min((32, 48, 64), key=lambda s: abs(s - self.current_size_px))
         for px, btn in self._size_btns.items():
-            if px == nearest:
-                btn.configure(bg=PRIMARY, fg="#ffffff")
-            else:
-                btn.configure(bg=BG_SUBTLE, fg=TEXT_SECONDARY)
+            btn.set(
+                fill=TINT if px == nearest else BG, ink=PRIMARY if px == nearest else SUB, weight=px == nearest
+            )
 
-    def _update_tab_counts(self) -> None:
-        counts = {
-            "all": len(self.themes),
-            "opensource": sum(1 for t in self.themes if t.category == "opensource"),
-            "builtin": sum(1 for t in self.themes if t.category == "builtin"),
-            "system": sum(1 for t in self.themes if t.category == "system"),
-            "custom": sum(1 for t in self.themes if t.category == "custom"),
-        }
-        labels = {
-            "all": "全部",
-            "opensource": "开源精选",
-            "builtin": "内置原创",
-            "system": "系统自带",
-            "custom": "本地导入",
-        }
+    def _update_tab_counts(self):
         for key, btn in self._tab_btns.items():
-            btn.configure(text=f"{labels[key]} ({counts[key]})")
-            if key == self.current_category:
-                btn.configure(bg=PRIMARY, fg="#ffffff", font=(FONT_FAMILY, 9, "bold"))
-            else:
-                btn.configure(bg=BG_SURFACE, fg=TEXT_SECONDARY, font=(FONT_FAMILY, 9))
+            n = sum(key == "all" or t.category == key for t in self.themes)
+            on = key == self.current_category
+            btn.set(
+                text=f"{CATEGORIES[key]}  {n}",
+                fill=PRIMARY if on else BG,
+                ink="white" if on else SUB,
+                weight=on,
+            )
 
     def _set_category(self, category: str) -> None:
         self.current_category = category
         self.canvas.yview_moveto(0)
         self._update_tab_counts()
         self._render_cards()
+        if not self.filtered_themes:
+            self._clear_preview()
+        elif self.selected_theme not in self.filtered_themes:
+            self._select_theme(self.filtered_themes[0], follow_pet=False)
+
+    def _clear_preview(self):
+        self.selected_theme = None
+        self._insp_ani_roles.clear()
+        self._refresh_card_highlights()
+        self.insp_title.configure(text="暂无主题")
+        self.insp_tag.configure(text="预览")
+        self.insp_desc.configure(text="更换分类或关键词，或导入自己的光标包。")
+        self.grid_stage.configure(bg=SOFT)
+        self.grid_stage.itemconfigure("label", fill=MUTED)
+        for item in self._role_images.values():
+            self.grid_stage.itemconfigure(item, image="")
+        for role in self._role_images:
+            self.grid_stage.itemconfigure(f"default_{role}", text="–")
+        self.insp_apply_btn.set(text="应用主题", disabled=True, fill=SOFT)
+        self.open_folder_btn.set(disabled=True)
+        self.delete_btn.set(disabled=True)
+        self._layout_inspector()
 
     def _on_canvas_resize(self, event: tk.Event) -> None:
         self.canvas.itemconfigure(self._canvas_window, width=event.width)
@@ -725,7 +627,7 @@ class CursorSwitcherApp(tk.Tk):
         x, y = self.winfo_pointerxy()
         widget = self.winfo_containing(x, y)
         if self.current_view == "cursor" and widget and str(widget).startswith(str(self.canvas)):
-            self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            self.canvas.yview_scroll(int(-3 * (event.delta / 120)), "units")
 
     def _render_cards(self) -> None:
         self._pending_cards.clear()
@@ -735,15 +637,21 @@ class CursorSwitcherApp(tk.Tk):
         if self._empty_card is not None:
             self._empty_card.destroy()
             self._empty_card = None
-        for card in self._card_widgets.values():
-            card.grid_remove()
-
         if self.current_category == "all":
             self.filtered_themes = list(self.themes)
         else:
+            self.filtered_themes = [t for t in self.themes if t.category == self.current_category]
+
+        query = self.query.get().strip().casefold()
+        if query:
             self.filtered_themes = [
-                t for t in self.themes if t.category == self.current_category
+                t for t in self.filtered_themes if query in f"{t.name} {t.description} {t.id}".casefold()
             ]
+        matches = {t.id for t in self.filtered_themes}
+        for tid, card in self._card_widgets.items():
+            if tid not in matches and card.winfo_manager():
+                card.grid_remove()
+        self.result_count.configure(text=f"{len(self.filtered_themes)} 套主题")
 
         cols = getattr(self, "_grid_cols", 2)
         for c in range(3):
@@ -752,7 +660,9 @@ class CursorSwitcherApp(tk.Tk):
         if not self.filtered_themes:
             empty = tk.Label(
                 self.cards_frame,
-                text="暂无此分类主题，可点击右上角「+ 导入光标包」添加你的 .cur / .ani / .inf 光标包。",
+                text="没有匹配的主题，试试其他关键词或分类"
+                if query
+                else "暂无主题，点击右上角「导入光标包」添加",
                 font=(FONT_FAMILY, 10),
                 fg=TEXT_MUTED,
                 bg=BG_APP,
@@ -769,8 +679,11 @@ class CursorSwitcherApp(tk.Tk):
         for idx, theme in enumerate(self.filtered_themes):
             r, c = divmod(idx, cols)
             if theme.id in self._card_widgets:
-                self._card_widgets[theme.id].grid(row=r, column=c)
-            elif r < 2:
+                card = self._card_widgets[theme.id]
+                info = card.grid_info()
+                if not info or (int(info["row"]), int(info["column"])) != (r, c):
+                    card.grid(row=r, column=c)
+            elif r < 3:
                 self._build_card(theme, r, c)
             else:
                 self._pending_cards.append((theme, r, c))
@@ -781,7 +694,12 @@ class CursorSwitcherApp(tk.Tk):
         self._schedule_cards()
 
     def _schedule_cards(self):
-        if self._presented and self._pending_cards and self._card_timer is None and self.current_view == "cursor":
+        if (
+            self._presented
+            and self._pending_cards
+            and self._card_timer is None
+            and self.current_view == "cursor"
+        ):
             self._card_timer = self.after(20, self._fill_viewport)
 
     def _fill_viewport(self):
@@ -801,114 +719,23 @@ class CursorSwitcherApp(tk.Tk):
                 return
 
     def _build_card(self, theme, r, c):
-        cat_zh = {
-            "opensource": "开源精选",
-            "builtin": "内置原创",
-            "system": "系统自带",
-            "custom": "本地导入",
-        }
-        is_selected = self.selected_theme is not None and self.selected_theme.id == theme.id
-
-        card = tk.Frame(
+        photos = [self._get_cursor_photo(theme.cursors.get(role, ""), size=42) for role in ce.PREVIEW_ROLES]
+        patrol = partial(self._apply_pet_theme, theme, "full_pet") if theme.id in PET_THEMES else None
+        card = ThemeCard(
             self.cards_frame,
-            bg=BG_SURFACE,
-            highlightbackground=BORDER_ACTIVE if is_selected else BORDER_COLOR,
-            highlightthickness=2 if is_selected else 1,
-            cursor="hand2",
+            theme,
+            photos,
+            partial(self._select_theme, theme),
+            partial(self._apply_theme, theme),
+            patrol,
         )
-        card.grid(row=r, column=c, sticky="nsew", padx=7, pady=7)
+        card.grid(row=r, column=c, sticky="nsew", padx=6, pady=6)
         self._card_widgets[theme.id] = card
-
-        # 预览舞台（显示 5 个核心光标）
-        stage = tk.Canvas(card, bg=theme.preview_bg, height=74, width=1, bd=0, highlightthickness=0)
-        stage.pack(fill="x", padx=10, pady=(10, 8))
-        for idx, role in enumerate(ce.PREVIEW_ROLES):
-            photo = self._get_cursor_photo(theme.cursors.get(role, ""), size=32)
-            x = (idx - (len(ce.PREVIEW_ROLES) - 1) / 2) * 52
-            if photo:
-                stage.create_image(x, 37, image=photo)
-            else:
-                stage.create_text(x, 37, text="·", fill=TEXT_MUTED, font=(FONT_FAMILY, 11))
-
-        def center_icons(event):
-            bounds = stage.bbox("all")
-            if bounds:
-                stage.move("all", (event.width - bounds[0] - bounds[2]) // 2, 0)
-
-        stage.bind("<Configure>", center_icons)
-
-        # 标题行
-        meta_row = tk.Frame(card, bg=BG_SURFACE)
-        meta_row.pack(fill="x", padx=12)
-
-        name_lbl = tk.Label(
-            meta_row,
-            text=theme.name,
-            font=(FONT_FAMILY, 11, "bold"),
-            fg=TEXT_PRIMARY,
-            bg=BG_SURFACE,
-        )
-        name_lbl.pack(side="left")
-
-        badge = tk.Label(meta_row, padx=7, pady=1)
-        badge.pack(side="right")
-
-        desc_lbl = tk.Label(
-            card,
-            text=theme.description or "点击预览完整 15 种光标",
-            font=(FONT_FAMILY, 8),
-            fg=TEXT_MUTED,
-            bg=BG_SURFACE,
-            anchor="w",
-            justify="left",
-            wraplength=300,
-        )
-        desc_lbl.pack(fill="x", padx=12, pady=(4, 10))
-
-        # 底部一键应用按钮
-        btn_row = tk.Frame(card, bg=BG_SURFACE)
-        btn_row.pack(fill="x", padx=12, pady=(0, 12))
-
-        apply_btn = tk.Button(
-            btn_row,
-            activebackground=PRIMARY_HOVER,
-            activeforeground="#ffffff",
-            relief="flat",
-            bd=0,
-            pady=5,
-            cursor="hand2",
-            command=lambda t=theme: self._apply_theme(t),
-        )
-        if theme.id in PET_THEMES:
-            apply_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
-            tk.Button(
-                btn_row, text="光标 + 巡逻", font=(FONT_FAMILY, 9, "bold"),
-                bg=theme.accent, fg="white", activebackground=PRIMARY_HOVER,
-                activeforeground="white", relief="flat", bd=0, pady=5, cursor="hand2",
-                command=lambda t=theme: self._apply_pet_theme(t, "full_pet"),
-            ).pack(side="left", fill="x", expand=True)
-        else:
-            apply_btn.pack(fill="x")
-
-        self._card_status[theme.id] = (badge, apply_btn, cat_zh.get(theme.category, "主题"), theme.accent)
-        self._update_card_status(theme.id)
-        for w in (card, stage, meta_row, name_lbl, badge, desc_lbl):
-            self._bind_card_events(w, theme)
+        card.set(active=theme.id == self.active_theme_id, selected=theme == self.selected_theme)
 
     def _update_card_status(self, theme_id):
-        if theme_id not in self._card_status:
-            return
-        badge, button, category, accent = self._card_status[theme_id]
-        active = self.active_theme_id == theme_id
-        badge.configure(text="✓ 使用中" if active else category,
-                        font=(FONT_FAMILY, 8, "bold" if active else "normal"),
-                        fg="#047857" if active else TEXT_MUTED, bg=SUCCESS_BG if active else BG_SUBTLE)
-        button.configure(font=(FONT_FAMILY, 9, "normal" if active else "bold"))
-        if theme_id in PET_THEMES:
-            button.configure(text="仅换光标", bg=BG_SUBTLE, fg=TEXT_SECONDARY)
-        else:
-            button.configure(text="✓ 当前已应用（再次应用）" if active else "一键应用",
-                             bg=SUCCESS_BG if active else accent, fg="#047857" if active else "#ffffff")
+        if theme_id in self._card_widgets:
+            self._card_widgets[theme_id].set(active=self.active_theme_id == theme_id)
 
     def _refresh_active_theme(self):
         previous = self.active_theme_id
@@ -917,51 +744,29 @@ class CursorSwitcherApp(tk.Tk):
             self._update_card_status(previous)
             self._update_card_status(self.active_theme_id)
 
-    def _bind_card_events(self, widget: tk.Widget, theme: ce.CursorTheme) -> None:
-        widget.bind("<Button-1>", lambda _e, t=theme: self._select_theme(t))
-        widget.bind("<Double-Button-1>", lambda _e, t=theme: self._apply_theme(t))
-
-    def _refresh_card_highlights(self) -> None:
+    def _refresh_card_highlights(self):
         for tid, card in self._card_widgets.items():
-            is_sel = self.selected_theme is not None and self.selected_theme.id == tid
-            card.configure(
-                highlightbackground=BORDER_ACTIVE if is_sel else BORDER_COLOR,
-                highlightthickness=2 if is_sel else 1,
-            )
+            card.set(selected=self.selected_theme is not None and self.selected_theme.id == tid)
 
-    def _select_theme(self, theme: ce.CursorTheme) -> None:
+    def _select_theme(self, theme: ce.CursorTheme, *, follow_pet=True) -> None:
         self.selected_theme = theme
-        if theme.id in PET_THEMES:
+        if follow_pet and theme.id in PET_THEMES:
             self._select_pet(PET_THEMES[theme.id])
         self._refresh_card_highlights()
 
-        cat_zh = {
-            "opensource": "开源精选",
-            "builtin": "内置原创",
-            "system": "系统自带",
-            "custom": "本地导入",
-        }
-        self.insp_title.configure(text=theme.name)
-        self.insp_tag.configure(text=cat_zh.get(theme.category, "主题"))
-        desc_text = theme.description or ""
+        self.insp_title.configure(text=theme.name, font=font(21, True))
+        if self.insp_title.winfo_reqwidth() > 255:
+            self.insp_title.configure(font=font(17, True))
+            if self.insp_title.winfo_reqwidth() > 255:
+                self.insp_title.configure(text=theme.name[:13] + "…")
+        self.insp_tag.configure(text=CATEGORIES.get(theme.category, "主题"))
+        desc = theme.description or "可预览全部光标状态"
         if theme.source_repo:
-            repo_short = theme.source_repo.replace("https://github.com/", "")
-            desc_text = f"{desc_text}\n来源：{repo_short}"
-        self.insp_desc.configure(text=desc_text)
+            desc += "\n" + theme.source_repo.replace("https://github.com/", "")
+        self.insp_desc.configure(text=desc)
         linked = theme.id in PET_THEMES
-        self.insp_apply_btn.configure(
-            text="仅换光标" if linked else "⚡ 一键应用此主题",
-            font=(FONT_FAMILY, 9 if linked else 10, "bold"),
-            bg=BG_SUBTLE if linked else theme.accent, fg=TEXT_SECONDARY if linked else "white",
-        )
-        for mode, button in self.link_buttons.items():
-            if linked:
-                primary = mode == "full_pet"
-                button.configure(bg=theme.accent if primary else theme.preview_bg,
-                                 fg="white" if primary else TEXT_PRIMARY)
-                button.pack(side="left", fill="x", expand=True, padx=(5, 0))
-            else:
-                button.pack_forget()
+        self.insp_apply_btn.set(text="仅换光标" if linked else "应用此主题", disabled=False, fill=PRIMARY)
+        self._layout_inspector()
 
         # 用主题自己的预览底色呈现 15 种光标（深色主题如黑金/赛博霓虹更清晰）
         stage_bg = theme.preview_bg
@@ -981,20 +786,8 @@ class CursorSwitcherApp(tk.Tk):
             self.grid_stage.itemconfigure(item, image=photo or "")
             self.grid_stage.itemconfigure(f"default_{role}", text="" if photo else "默认")
 
-        # 文件夹与删除按钮状态
-        if theme.folder and os.path.isdir(theme.folder):
-            self.open_folder_btn.configure(state="normal")
-        else:
-            self.open_folder_btn.configure(state="disabled")
-
-        if theme.category == "custom":
-            self.delete_btn.configure(state="normal")
-        else:
-            self.delete_btn.configure(state="disabled")
-
-    # ==========================================================================
-    # 核心操作：应用主题 / 改尺寸 / 导入 / 恢复 / 删除
-    # ==========================================================================
+        self.open_folder_btn.set(disabled=not (theme.folder and os.path.isdir(theme.folder)))
+        self.delete_btn.set(disabled=theme.category != "custom")
 
     def _apply_pet_theme(self, theme: Optional[ce.CursorTheme], mode: str) -> None:
         if not theme or theme.id not in PET_THEMES or mode not in ("full_pet", "bongo_desk"):
@@ -1008,7 +801,8 @@ class CursorSwitcherApp(tk.Tk):
         name = PET_NAMES[target]
         label = "全身巡逻" if patrol else "敲键盘桌台"
         self._queue_pet_job(
-            target, self._pet_operation(target, commands),
+            target,
+            self._pet_operation(target, commands),
             f"已应用「{theme.name}」并为{name}开启{label}。在「桌面宠物」里可以换装或关闭。",
             f"已应用「{theme.name}」，但{name}未响应。请在「桌面宠物」里检查运行状态。",
         )
@@ -1041,9 +835,7 @@ class CursorSwitcherApp(tk.Tk):
             ce.set_cursor_size(size_px)
             self.current_size_px = size_px
             self._refresh_size_buttons()
-            label = {32: "标准 (32px)", 48: "中号 (48px)", 64: "大号 (64px)"}.get(
-                size_px, f"{size_px}px"
-            )
+            label = {32: "标准 (32px)", 48: "中号 (48px)", 64: "大号 (64px)"}.get(size_px, f"{size_px}px")
             self._set_status(f"✅ 鼠标指针尺寸已切换为 {label}。")
         except Exception as exc:
             messagebox.showerror("设置尺寸失败", str(exc))
@@ -1091,6 +883,7 @@ class CursorSwitcherApp(tk.Tk):
         try:
             new_theme = ce.import_cursor_pack(path, THEMES_DIR, custom_name=name)
             self.current_category = "all"
+            self.query.set("")
             self._reload_themes(select_id=new_theme.id)
             self._set_status(f"🎉 已成功导入主题「{new_theme.name}」({new_theme.description})")
             if messagebox.askyesno(
@@ -1142,7 +935,8 @@ class CursorSwitcherApp(tk.Tk):
         if not t or t.category != "custom":
             return
         if not messagebox.askyesno(
-            "确认删除", f"确定删除本地导入的主题「{t.name}」吗？\n（仅删除本软件内的副本，不影响你原下载文件夹）"
+            "确认删除",
+            f"确定删除本地导入的主题「{t.name}」吗？\n（仅删除本软件内的副本，不影响你原下载文件夹）",
         ):
             return
         was_active = self.active_theme_id == t.id
@@ -1154,7 +948,13 @@ class CursorSwitcherApp(tk.Tk):
 
     def _set_status(self, msg: str) -> None:
         self._latest_pet_job = None
-        self.status_label.configure(text=msg)
+        caution = any(word in msg for word in ("未响应", "失败", "超时", "⚠", "缺少", "未能"))
+        self.status_label.configure(
+            image=icon(self, "dot" if caution else "check", DANGER if caution else GREEN, 16)
+        )
+        if len(msg) > 1 and msg[0] in "✅🎉👋✨🗑🔄🐾↩⏪⏹":
+            msg = msg[1:].lstrip("️ ")
+        self.status_label.configure(text="  " + msg)
 
     # ==========================================================================
     # 桌面宠物控制台页面 & 一键套装联动
@@ -1217,11 +1017,14 @@ class CursorSwitcherApp(tk.Tk):
             self._refresh_pet_ui()
 
     def _update_nav_styles(self) -> None:
-        for vkey, btn in self._nav_btns.items():
-            if vkey == self.current_view:
-                btn.configure(bg=PRIMARY, fg="#ffffff")
-            else:
-                btn.configure(bg=BG_SUBTLE, fg=TEXT_SECONDARY)
+        for key, btn in self._nav_btns.items():
+            on = key == self.current_view
+            btn.set(selected=on, ink=PRIMARY if on else SUB)
+        self.footer_hint.configure(
+            text="双击卡片应用光标     ·     Ctrl + F 搜索主题"
+            if self.current_view == "cursor"
+            else "点击角色卡片切换控制对象"
+        )
 
     def _on_header_pet_click(self) -> None:
         self._switch_view("pet")
@@ -1253,18 +1056,18 @@ class CursorSwitcherApp(tk.Tk):
         for key, name in PET_NAMES.items():
             select = partial(self._select_pet, key)
             self.pet_cards[key] = PanelButton(name, select)
-            self.pet_selectors[key] = tk.Button(self.panel, text=name, font=(FONT_FAMILY, 9, "bold"),
-                                                 cursor="hand2", bd=0, relief="flat", command=select)
+            self.pet_selectors[key] = Action(self.panel, name, select, weight=True, size=15)
 
         self.pet_status_pill = PanelButton("检测中")
-        self.pet_start_btn = PanelButton("▶ 启动桌宠", self._pet_start, PRIMARY, "white", True)
-        self.pet_stop_btn = PanelButton("⏹ 关闭桌宠", self._pet_stop, "#fef2f2", DANGER)
+        self.pet_start_btn = PanelButton("启动晴雪", self._pet_start, PRIMARY, "white", True)
+        self.pet_stop_btn = PanelButton("关闭", self._pet_stop, "#fef2f2", DANGER)
         self._pet_view_btns = {
-            key: PanelButton(label, partial(self._pet_cmd, [cmd], f"已切换为 {label}", pet="qingxue"),
-                             bold=True)
+            key: PanelButton(
+                label, partial(self._pet_cmd, [cmd], f"已切换为 {label}", pet="qingxue"), bold=True
+            )
             for key, label, cmd in (
-                ("bongo_desk", "🎹 敲键盘桌台模式", pb.IDM_VIEW_BONGO_DESK),
-                ("full_pet", "🏃 全身自由巡逻模式", pb.IDM_VIEW_FULL_PET),
+                ("bongo_desk", "敲键盘桌台", pb.IDM_VIEW_BONGO_DESK),
+                ("full_pet", "全身巡逻", pb.IDM_VIEW_FULL_PET),
             )
         }
         self.qianxiao_status = PanelButton("检测中")
@@ -1279,7 +1082,7 @@ class CursorSwitcherApp(tk.Tk):
             "full_pet": PanelButton("全身巡逻", partial(self._qianxiao_cmd, pb.IDM_VIEW_FULL_PET)),
         }
         self.patrol_now = PanelButton("立刻巡逻", partial(self._qianxiao_cmd, pb.IDM_PATROL_NOW))
-        self.more = PanelButton("更多 ▾", self._show_qianxiao_menu, "#fff1f5", "#9d174d")
+        self.more = PanelButton("更多 ▾", self._show_qianxiao_menu)
         self.combo_buttons = [
             (PanelButton(combo["name"], partial(self._apply_theme_combo, combo)), combo)
             for combo in pb.THEME_COMBOS
@@ -1289,8 +1092,10 @@ class CursorSwitcherApp(tk.Tk):
             for oid, label, cmd, _ in pb.OUTFITS + pb.QIANXIAO_OUTFITS
         }
         self._skin_btns = {
-            key: PanelButton(label, lambda k=key, name=label: self._pet_cmd(
-                [self._skin_commands[k]], f"🖥 桌台皮肤已切换：{name}"))
+            key: PanelButton(
+                label,
+                lambda k=key, name=label: self._pet_cmd([self._skin_commands[k]], f"🖥 桌台皮肤已切换：{name}"),
+            )
             for key, label, _, _ in pb.DESK_SKINS
         }
         self._pet_scale_btns = {
@@ -1306,8 +1111,11 @@ class CursorSwitcherApp(tk.Tk):
             for key, label, cmd in pb.TOGGLES
         }
         self.folder_button = PanelButton(
-            "📂 打开桌宠素材目录", lambda: subprocess.Popen(
-                ["explorer", str(pb.QIANXIAO_DIR if self.control_pet == "qianxiao" else pb.PET_DIR)]))
+            "📂 打开桌宠素材目录",
+            lambda: subprocess.Popen(
+                ["explorer", str(pb.QIANXIAO_DIR if self.control_pet == "qianxiao" else pb.PET_DIR)]
+            ),
+        )
         self._legacy_button = PanelButton("🔄 切换为内置版晴雪", self._pet_restart_bundled)
         self._show_pet_controls()
         self._pet_ready = True
@@ -1335,17 +1143,24 @@ class CursorSwitcherApp(tk.Tk):
         if not hasattr(self, "_qianxiao_menu"):
             self._qianxiao_menu = self._make_qianxiao_menu()
         x, _, _, bottom = self.panel.bounds[self.more]
-        self._qianxiao_menu.tk_popup(int(self.panel.winfo_rootx()+x), int(self.panel.winfo_rooty()+bottom))
+        self._qianxiao_menu.tk_popup(int(self.panel.winfo_rootx() + x), int(self.panel.winfo_rooty() + bottom))
 
     def _make_qianxiao_menu(self):
         menu = tk.Menu(self.panel, tearoff=False)
         patrol = tk.Menu(menu, tearoff=False)
-        for name, cmd in (("自由漫游", pb.IDM_MODE_FREE), ("沿窗口巡逻", pb.IDM_MODE_WINDOW),
-                          ("沿任务栏巡逻", pb.IDM_MODE_TASKBAR)):
+        for name, cmd in (
+            ("自由漫游", pb.IDM_MODE_FREE),
+            ("沿窗口巡逻", pb.IDM_MODE_WINDOW),
+            ("沿任务栏巡逻", pb.IDM_MODE_TASKBAR),
+        ):
             patrol.add_command(label=name, command=lambda c=cmd: self._qianxiao_cmd(c))
         patrol.add_separator()
-        for name, cmd in (("切换自动巡逻", pb.IDM_TOGGLE_PATROL), ("切换眼神追踪", pb.IDM_TOGGLE_EYE),
-                          ("切换打字锁定", pb.IDM_TOGGLE_BONGO_LOCK), ("切换迷你键盘", pb.IDM_TOGGLE_KEYDECK)):
+        for name, cmd in (
+            ("切换自动巡逻", pb.IDM_TOGGLE_PATROL),
+            ("切换眼神追踪", pb.IDM_TOGGLE_EYE),
+            ("切换打字锁定", pb.IDM_TOGGLE_BONGO_LOCK),
+            ("切换迷你键盘", pb.IDM_TOGGLE_KEYDECK),
+        ):
             patrol.add_command(label=name, command=lambda c=cmd: self._qianxiao_cmd(c))
         menu.add_cascade(label="巡逻设置", menu=patrol)
         menu.add_command(label="挥手", command=lambda: self._qianxiao_cmd(pb.IDM_STATE_WAVE))
@@ -1372,7 +1187,7 @@ class CursorSwitcherApp(tk.Tk):
         q_running = bool(pb.qianxiao_hwnd())
         running = pb.is_pet_running()
         if not self._pet_ready:
-            self._nav_btns["pet"].configure(text="🐾 桌面宠物 ●" if running or q_running else "🐾 桌面宠物")
+            self._nav_btns["pet"].set(dot=running or q_running)
             return
         configs = {key: pb.read_pet_config(key) for key in PET_NAMES}
         state = (self.control_pet, running, q_running, configs)
@@ -1381,29 +1196,31 @@ class CursorSwitcherApp(tk.Tk):
         self._last_pet_state = state
         for key, selector in self.pet_selectors.items():
             active = key == self.control_pet
-            accent = "#be185d" if key == "qianxiao" else PRIMARY
-            selector.configure(bg=accent if active else BG_SUBTLE, fg="white" if active else TEXT_SECONDARY)
+            selector.set(fill=PRIMARY if active else SOFT, ink="white" if active else SUB)
         self.panel.invalidate()
         view = configs["qianxiao"]["pet_view"]
         for key, button in self.qianxiao_modes.items():
-            button.configure(bg=PRIMARY if key == view else BG_SUBTLE,
-                             fg="white" if key == view else TEXT_PRIMARY)
-        self.qianxiao_status.configure(text="运行中" if q_running else "未启动",
-                                      bg=SUCCESS_BG if q_running else BG_SUBTLE,
-                                      fg="#047857" if q_running else TEXT_MUTED)
+            button.configure(
+                bg=PRIMARY if key == view else BG_SUBTLE, fg="white" if key == view else TEXT_PRIMARY
+            )
+        self.qianxiao_status.configure(
+            text="运行中" if q_running else "未启动",
+            bg=SUCCESS_BG if q_running else BG_SUBTLE,
+            fg="#047857" if q_running else TEXT_MUTED,
+        )
         self.qianxiao_start.configure(text="唤起千筱" if q_running else "启动千筱")
         self.qianxiao_stop.configure(state="normal" if q_running else "disabled")
         cfg = configs[self.control_pet]
 
         if running:
-            self._nav_btns["pet"].configure(text="🐾 桌面宠物 ●")
-            self.pet_status_pill.configure(text="🟢 运行中", bg=SUCCESS_BG, fg="#047857")
-            self.pet_start_btn.configure(text="👋 唤起招手")
+            self._nav_btns["pet"].set(dot=True)
+            self.pet_status_pill.configure(text="运行中", bg=SUCCESS_BG, fg="#047857")
+            self.pet_start_btn.configure(text="唤起晴雪")
             self.pet_stop_btn.configure(state="normal")
         else:
-            self._nav_btns["pet"].configure(text="🐾 桌面宠物 ●" if q_running else "🐾 桌面宠物")
-            self.pet_status_pill.configure(text="⚪ 未启动", bg=BG_SUBTLE, fg=TEXT_MUTED)
-            self.pet_start_btn.configure(text="▶ 启动桌宠")
+            self._nav_btns["pet"].set(dot=q_running)
+            self.pet_status_pill.configure(text="未启动", bg=BG_SUBTLE, fg=TEXT_MUTED)
+            self.pet_start_btn.configure(text="启动晴雪")
             self.pet_stop_btn.configure(state="disabled")
 
         # 同步高亮当前形态 / 服装 / 皮肤 / 缩放 / 开关
@@ -1415,18 +1232,16 @@ class CursorSwitcherApp(tk.Tk):
                 btn.configure(bg=BG_SUBTLE, fg=TEXT_SECONDARY)
 
         cur_outfit = str(cfg.get("outfit_id", "cyber"))
-        color_map = {oid: ocol for oid, _, _, ocol in self.control_outfits}
         for oid, btn in self._outfit_btns.items():
             if oid == cur_outfit:
-                btn.configure(bg=color_map.get(oid, PRIMARY), fg="#ffffff", font=(FONT_FAMILY, 9, "bold"))
+                btn.configure(bg=PRIMARY, fg="#ffffff", font=(FONT_FAMILY, 9, "bold"))
             else:
                 btn.configure(bg=BG_SUBTLE, fg=TEXT_PRIMARY, font=(FONT_FAMILY, 9))
 
         cur_skin = str(cfg.get("desk_skin", "sakura"))
-        skin_colors = {sid: scol for sid, _, _, scol in pb.DESK_SKINS}
         for sid, btn in self._skin_btns.items():
             if sid == cur_skin:
-                btn.configure(bg=skin_colors.get(sid, PRIMARY), fg="#ffffff", font=(FONT_FAMILY, 9, "bold"))
+                btn.configure(bg=PRIMARY, fg="#ffffff", font=(FONT_FAMILY, 9, "bold"))
             else:
                 btn.configure(bg=BG_SUBTLE, fg=TEXT_PRIMARY, font=(FONT_FAMILY, 9))
 
@@ -1440,10 +1255,7 @@ class CursorSwitcherApp(tk.Tk):
         for tkey, tlbl, _ in pb.TOGGLES:
             on = bool(cfg.get(tkey, False))
             btn = self._toggle_btns[tkey]
-            if on:
-                btn.configure(text=f"✓ {tlbl}", bg=SUCCESS_BG, fg="#047857", font=(FONT_FAMILY, 9, "bold"))
-            else:
-                btn.configure(text=f"○ {tlbl}", bg=BG_SUBTLE, fg=TEXT_MUTED, font=(FONT_FAMILY, 9))
+            btn.configure(text=tlbl, checked=on)
 
     @staticmethod
     def _pet_operation(target, commands):
@@ -1480,8 +1292,12 @@ class CursorSwitcherApp(tk.Tk):
                 return pb.restart_with_bundled_pet()
             return pb.start_pet(wait_ready=True)
 
-        self._queue_pet_job("qingxue", start, "🐾 晴雪已启动！拖动可自由摆放，右键也有快捷菜单。",
-                            "⚠️ 晴雪启动超时，请检查是否已安装 numpy 与 opencv-python。")
+        self._queue_pet_job(
+            "qingxue",
+            start,
+            "🐾 晴雪已启动！拖动可自由摆放，右键也有快捷菜单。",
+            "⚠️ 晴雪启动超时，请检查是否已安装 numpy 与 opencv-python。",
+        )
 
     def _pet_stop(self) -> None:
         self._select_pet("qingxue")
@@ -1493,16 +1309,18 @@ class CursorSwitcherApp(tk.Tk):
 
     def _pet_restart_bundled(self) -> None:
         self._select_pet("qingxue")
-        self._queue_pet_job("qingxue", pb.restart_with_bundled_pet,
-                            "🔄 已切换运行内置版晴雪。", "⚠️ 重启内置桌宠失败。")
+        self._queue_pet_job(
+            "qingxue", pb.restart_with_bundled_pet, "🔄 已切换运行内置版晴雪。", "⚠️ 重启内置桌宠失败。"
+        )
 
     def _pet_cmd(self, cmds: List[int], toast: str, pet: Optional[str] = None) -> None:
         target = pet or self.control_pet
         if target != self.control_pet:
             self._select_pet(target)
         name = PET_NAMES[target]
-        self._queue_pet_job(target, self._pet_operation(target, cmds),
-                            f"{name} · {toast}", f"{name}未响应，请检查运行状态。")
+        self._queue_pet_job(
+            target, self._pet_operation(target, cmds), f"{name} · {toast}", f"{name}未响应，请检查运行状态。"
+        )
 
     def _apply_theme_combo(self, combo: Dict[str, object]) -> None:
         # 1. 切换对应的鼠标样式
@@ -1518,7 +1336,8 @@ class CursorSwitcherApp(tk.Tk):
         target = self.control_pet
         cmds = [pb.IDM_VIEW_BONGO_DESK, int(combo["outfit_cmd"]), int(combo["skin_cmd"])]
         self._queue_pet_job(
-            target, self._pet_operation(target, cmds),
+            target,
+            self._pet_operation(target, cmds),
             f"✨ 已同步应用「{combo['name']}」：鼠标样式 + 桌宠服装 + 桌台皮肤全部就位！",
             "✅ 已切换鼠标样式，但桌宠未能响应，请先点击「启动桌宠」。",
         )
