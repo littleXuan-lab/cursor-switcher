@@ -8,6 +8,7 @@ from PIL import Image
 
 import pet_bridge as bridge
 from pet_life import (
+    BOARD_LIMITS,
     BONDS,
     DAILIES,
     DAILY_WINS,
@@ -46,6 +47,8 @@ from ui_style import (
     label,
     pill,
 )
+
+CARD_KEYS = "QWERASDFZXCV"
 
 
 def duration(seconds):
@@ -105,6 +108,7 @@ def illustrations():
             for pet, bounds in (("qingxue", (560, 38, 1100, 648)), ("qianxiao", (1110, 38, 1650, 648))):
                 portrait = sheet.crop(bounds).resize((288, 288), Image.Resampling.LANCZOS)
                 result[pet + "target", 96] = portrait.resize((96, 96), Image.Resampling.LANCZOS)
+                result[pet + "complete", 288] = portrait
                 for i in range(8):
                     row, col = divmod(i, 3)
                     result[pet + str(i), 96] = portrait.crop(
@@ -129,8 +133,10 @@ class LifePanel(ButtonCanvas):
         }
         self.shop_page = "美食补给"
         self.skill = {k: p.game.get("skill", "craft") for k, p in self.profiles.items()}
-        self.revealed = None
-        self.hide_after = None
+        self.reviews = {}
+        self.review_timers = {}
+        self.results = {}
+        self.bind("<KeyPress>", self._game_key)
         self.feedback = {}
         self.last_draw = None
         self.next_read = 0
@@ -138,8 +144,9 @@ class LifePanel(ButtonCanvas):
         self.bind("<Destroy>", self._stop)
 
     def _stop(self, event):
-        if self.hide_after is not None:
-            self.app.after_cancel(self.hide_after)
+        for timer in self.review_timers.values():
+            self.app.after_cancel(timer)
+        self.review_timers.clear()
         if self.timer is not None:
             self.app.after_cancel(self.timer)
             self.timer = None
@@ -173,8 +180,63 @@ class LifePanel(ButtonCanvas):
         self.last_draw = None
         self._draw(int(self.store.clock()))
 
+    def _game_key(self, event):
+        if self.app.current_view != "life" or self.page != "game" or event.state & 0xC:
+            return
+        pet = self.app.control_pet
+        game = self.profiles[pet].game
+        if not game or game["result"] or pet in self.reviews:
+            return
+        mode = game.get("mode", "train")
+        key = event.keysym.removeprefix("KP_")
+        if mode == "slide" and key in ("Up", "Left", "Down", "Right"):
+            blank = game["board"].index(8)
+            index = blank + {"Up": -3, "Down": 3, "Left": -1, "Right": 1}[key]
+            if index not in neighbors(blank):
+                return "break"
+        elif mode == "train" and len(key) == 1 and key.upper() in CARD_KEYS:
+            index = CARD_KEYS.index(key.upper())
+        elif mode == "math" and key in ("1", "2", "3", "4"):
+            index = int(key) - 1
+        elif mode == "lights" and key in tuple("123456789"):
+            index = int(key) - 1
+        else:
+            return
+        button = self.buttons.get((pet, "flip", index))
+        if button in self.bounds:
+            button.invoke()
+        return "break"
+
+    def _end_review(self, pet):
+        timer = self.review_timers.pop(pet, None)
+        if timer:
+            self.app.after_cancel(timer)
+        self.reviews.pop(pet, None)
+        if self.app.control_pet == pet:
+            self.invalidate()
+
+    def _after_move(self, pet, previous, index, game, result):
+        mode = game.get("mode", "train")
+        if game["result"]:
+            self.results[pet] = (game, result)
+            if game["result"] == "win":
+                bridge.life_reaction(pet, "claim")
+        if mode == "math":
+            ms = 480 if previous["choices"][index] == previous["answer"] else 950
+        elif game["result"] or len(game.get("open", ())) == 2:
+            ms = 720
+        else:
+            return
+        self.reviews[pet] = (game, previous, index)
+        self.review_timers[pet] = self.app.after(ms, self._end_review, pet)
+
     def _act(self, pet, action, key):
         if self.app.current_view != "life" or self.app.control_pet != pet:
+            return
+        if action == "lobby":
+            self.results.pop(pet, None)
+            self.feedback.pop(pet, None)
+            self.invalidate()
             return
         if action in ("tab", "jobs", "market", "skill"):
             if action == "tab":
@@ -189,14 +251,29 @@ class LifePanel(ButtonCanvas):
                 self.feedback.pop(pet, None)
             self.invalidate()
             return
-        result = ""
+        previous = self.profiles[pet].game
+        if pet in self.reviews and action in ("flip", "hint", "undo"):
+            return
+        game_action = action in GAMES or action in ("flip", "quit", "hint", "undo")
         try:
-            result = self.store.perform(pet, action, key)
+            result, profile = self.store.perform_with_profile(
+                pet, action, key, previous if game_action else None
+            )
         except Unavailable as error:
             self.app._set_status(str(error))
+            self.refresh()
         except (OSError, sqlite3.Error, ValueError, TypeError):
             self.app._set_status("⚠ 无法更新养成存档，请检查磁盘或稍后重试。")
+            self.refresh()
         else:
+            self.profiles[pet] = profile
+            if action in GAMES or action == "quit":
+                self.results.pop(pet, None)
+                if pet in self.reviews:
+                    self._end_review(pet)
+            if action == "flip":
+                self._after_move(pet, previous, key, profile.game, result)
+                self.feedback.pop(pet, None)
             if result:
                 self.feedback[pet] = result
                 self.app._set_status(f"{NAMES[pet]} · {result}")
@@ -209,21 +286,7 @@ class LifePanel(ButtonCanvas):
                 bridge.life_reaction(pet, "eat" if SHOP[key].energy else "gift")
             elif action == "chest":
                 bridge.life_reaction(pet, "claim")
-        self.refresh()
-        if action == "flip":
-            game = self.profiles[pet].game
-            if game and result and game["result"] == "win":
-                bridge.life_reaction(pet, "claim")
-            if game and len(game.get("open", ())) == 2 and not game["result"]:
-                if self.hide_after is not None:
-                    self.app.after_cancel(self.hide_after)
-                self.revealed = (pet, game["turns"])
-                self.hide_after = self.app.after(800, self._conceal)
-                self.invalidate()
-
-    def _conceal(self):
-        self.revealed = self.hide_after = None
-        self.invalidate()
+            self.invalidate()
 
     def _action(self, action, key, text, x, mid, width, color, enabled=True, base=None, uid_suffix=None):
         pet = self.app.control_pet
@@ -413,6 +476,21 @@ class LifePanel(ButtonCanvas):
             ):
                 hint = "这项属性已满级。过关仍会消耗奖励次数，建议先换一项属性。"
         msg = self.feedback.get(pet, hint)
+        if self.page == "game":
+            if pet in self.results and self.results[pet][0] == p.game:
+                msg = self.results[pet][1]
+            elif p.game and not p.game["result"]:
+                mode = p.game.get("mode", "train")
+                msg = {
+                    "train": "点击卡牌或按对应字母翻牌，三排快捷键为 QWER、ASDF、ZXCV。",
+                    "math": "6 题答对 5 题即可过关。绿色标出正确选项，粉色标出错选项。",
+                    "slide": "绿色编号表示拼图已归位。先拼好第一排，再处理下面两排。",
+                    "lights": "按数字键 1 到 9 或点击星星。连续切换同一格两次会回到原样。",
+                }[mode]
+                if mode == "train" and pet in self.reviews:
+                    msg = "这两张没有配对，记住它们的位置，盖回后再试试。"
+                if "hint" in p.game:
+                    msg = "试试点击粉框标出的格子。提示不会消耗步数。"
         box(self, left + 20, bottom - 60, end - 20, bottom - 14, self.tint, 14)
         self.create_image(left + 41, bottom - 37, image=icon(self, "heart", self.accent, 18))
         label(self, left + 59, bottom - 37, msg, 13, SUB, limit=end - left - 86)
@@ -588,14 +666,20 @@ class LifePanel(ButtonCanvas):
     def _game(self, pet, p, left, end, bottom):
         x, r = left + 20, end - 20
         game = p.game
-        if not game or game["result"]:
-            self._lobby(pet, p, x, r, bottom)
+        review = self.reviews.get(pet)
+        if review and review[0] != game:
+            review = None
+        if not game or (game["result"] and not review):
+            if pet in self.results and self.results[pet][0] == game:
+                self._result(pet, game, x, r, bottom)
+            else:
+                self._lobby(pet, p, x, r, bottom)
             return
         mode = game.get("mode", "train")
-        self._action("quit", "", "退出本局", x + 120, 104, 87, self.accent, base=SOFT)
+        self._action("quit", "", "退出本局", x + 120, 104, 87, self.accent, not game["result"], base=SOFT)
         heading(self, x, 104, GAMES[mode][0], 17, self.accent)
         if mode != "train":
-            self._challenge(pet, game, x, r, bottom)
+            self._challenge(pet, game, x, r, bottom, review)
             return
         label(
             self,
@@ -612,19 +696,17 @@ class LifePanel(ButtonCanvas):
             l, y = x + col * step_x, 132 + row * step_y
             right, b = l + step_x - 10, y + step_y - 10
             matched = index in game["matched"]
-            show = index in game["open"] and (
-                len(game.get("open", ())) == 1 or self.revealed == (pet, game["turns"])
-            )
-            self._tile(pet, index, (l, y, right, b), not (matched or show))
+            show = index in game["open"] and (len(game.get("open", ())) == 1 or review is not None)
+            self._tile(pet, index, (l, y, right, b), not (matched or show or review))
             box(
                 self,
                 l,
                 y,
                 right,
                 b,
-                MINT if matched else "white" if show else self.tint,
+                MINT if matched else BLUSH if show and review else "white" if show else self.tint,
                 16,
-                GREEN if matched else self.accent if show else LINE,
+                GREEN if matched else ROSE if show and review else self.accent if show else LINE,
             )
             self._picture(
                 key if matched or show else "cards",
@@ -635,7 +717,8 @@ class LifePanel(ButtonCanvas):
             if matched:
                 self.create_image(right - 15, y + 16, image=icon(self, "check", GREEN, 16))
             elif not show:
-                label(self, l + 11, y + 16, str(index + 1), 12, self.accent)
+                box(self, l + 9, y + 9, l + 34, y + 33, "white", 7)
+                label(self, l + 21, y + 21, CARD_KEYS[index], 13, self.accent, True, "center")
 
     def _tile(self, pet, index, bounds, enabled):
         uid = pet, "flip", index
@@ -678,6 +761,9 @@ class LifePanel(ButtonCanvas):
             self._picture(art, 76, l + 57, mid)
             label(self, l + 112, mid - 13, name, 18, INK, True)
             label(self, l + 112, mid + 14, goal, 13, SUB)
+            if mode in p.records:
+                best = self._score(mode, p.records[mode])
+                label(self, l + w - 12, mid - 13, f"最佳 {best}", 12, accent, True, "e")
             self._action(
                 mode, skill, play if p.wins < DAILY_WINS else "自由练习", l + 18, b - 32, w - 36, accent
             )
@@ -692,60 +778,168 @@ class LifePanel(ButtonCanvas):
             info = "选择一项训练属性，再挑一个喜欢的游戏吧"
         label(self, (x + r) / 2, bottom - 85, info, 14, SUB, True, "center")
 
-    def _challenge(self, pet, game, x, r, bottom):
+    @staticmethod
+    def _score(mode, score):
+        if mode == "math":
+            return f"{score}/6 题"
+        return f"{score} 回合" if mode == "train" else f"{score} 步"
+
+    def _result(self, pet, game, x, r, bottom):
+        mode = game.get("mode", "train")
+        won = game["result"] == "win"
+        cy = (bottom + 58) / 2
+        heading(self, x, 104, GAMES[mode][0], 17, self.accent)
+        label(self, r, 104, SKILLS[game["skill"]] + "训练", 14, SUB, anchor="e")
+        box(self, x, 135, r, bottom - 76, self.tint, 18)
+        if mode == "slide" and won:
+            self._picture(pet + "complete", 288, x + 160, cy)
+            cx = (x + r + 304) / 2
+        else:
+            cx = (x + r) / 2
+            self._picture("medal" if won else GAMES[mode][1], 56, cx, cy - 121)
+        label(self, cx, cy - 60, "挑战成功！" if won else "差一点就过关了", 26, INK, True, "center")
+        score = self._score(mode, game.get("score", game["turns"]))
+        if mode == "train":
+            score += f"  ·  配对 {len(game['matched']) // 2}/6"
+        if mode == "lights":
+            score += f"  ·  点亮 {sum(game['board'])}/9"
+        label(self, cx, cy - 14, score, 17, SUB, True, "center")
+        detail = "本局未消耗奖励次数"
+        if won:
+            if game.get("new_record"):
+                detail = "刷新个人最佳成绩"
+            elif game.get("assisted"):
+                detail = "辅助通关  ·  不计最佳成绩"
+            else:
+                detail = "个人最佳  ·  " + self._score(mode, self.profiles[pet].records[mode])
+        label(self, cx, cy + 24, detail, 14, self.accent, True, "center")
+        self._action(mode, game["skill"], "再来一局", cx - 116, cy + 91, 112, self.accent)
+        self._action("lobby", "", "返回大厅", cx + 4, cy + 91, 112, self.accent, base="white")
+
+    def _challenge(self, pet, game, x, r, bottom, review):
         mode = game["mode"]
         turns = game["turns"]
         skill = SKILLS[game["skill"]]
         if mode == "math":
+            question = review[1] if review else game
+            number = question["turns"] + 1
             label(
                 self,
                 r,
                 104,
-                f"{skill}训练    第 {turns + 1} / 6 题    已答对 {game['score']} 题",
+                f"{skill}训练    第 {number} / 6 题    已答对 {game['score']} 题",
                 14,
                 SUB,
                 anchor="e",
             )
             mid = (bottom + 60) / 2
+            cx = (x + r) / 2
             box(self, x, 135, r, bottom - 76, "#e5f9f6", 18)
-            self._picture("calculator", 76, (x + r) / 2, mid - 121)
-            label(self, (x + r) / 2, mid - 56, game["prompt"] + " = ?", 36, INK, True, "center")
-            w = (r - x - 100) / 2
-            for i, n in enumerate(game["choices"]):
+            for i in range(6):
+                l = cx - 119 + i * 41
+                box(
+                    self,
+                    l,
+                    mid - 142,
+                    l + 33,
+                    mid - 135,
+                    GREEN if i < turns else "#7dcfc5" if i == turns and not review else "white",
+                    4,
+                )
+            self._picture("calculator", 56, cx - 126, mid - 78)
+            answer = question["answer"]
+            label(
+                self,
+                cx + 25,
+                mid - 78,
+                question["prompt"] + " = " + (str(answer) if review else "?"),
+                32,
+                INK,
+                True,
+                "center",
+            )
+            w = (r - x - 76) / 2
+            for i, n in enumerate(question["choices"]):
                 row, col = divmod(i, 2)
-                self._action("flip", i, str(n), x + 40 + col * (w + 20), mid + 14 + row * 55, w, GREEN)
-            label(self, (x + r) / 2, mid + 127, GAMES[mode][2] + " 即可过关", 15, GREEN, True, "center")
+                l, y = x + 30 + col * (w + 16), mid - 26 + row * 63
+                self._tile(pet, i, (l, y, l + w, y + 52), not review)
+                correct = review and n == answer
+                wrong = review and review[2] == i and not correct
+                bg = GREEN if correct else ROSE if wrong else "white"
+                fg = "white" if correct or wrong else INK
+                box(self, l, y, l + w, y + 52, bg, 14)
+                box(self, l + 12, y + 12, l + 40, y + 40, "#d9f5f0", 10)
+                label(self, l + 26, y + 26, str(i + 1), 14, GREEN, True, "center")
+                label(self, l + w / 2, y + 26, str(n), 21, fg, True, "center")
+                if correct or wrong:
+                    label(self, l + w - 25, y + 26, "✓" if correct else "×", 19, fg, True, "center")
+            note = "按数字键 1 到 4 或点击选项"
+            if review:
+                note = "答对了！" if question["choices"][review[2]] == answer else f"正确答案是 {answer}"
+            label(self, cx, mid + 128, note, 15, GREEN, True, "center")
             return
         slide = mode == "slide"
         board = game["board"]
-        limit = 60 if slide else 12
+        limit = BOARD_LIMITS[mode]
         label(self, r, 104, f"{skill}训练    剩余 {limit - turns} 步", 14, SUB, anchor="e")
         cy = (bottom + 58) / 2
         cx = (x + r + 318) / 2
         if slide:
-            self._picture(pet + "target", 96, cx, cy - 80)
-            title = "还原这张画像"
-            lines = ("点击空格旁的拼图移动", "按 1 到 8 排列，右下留空")
+            self._picture(pet + "target", 96, cx, cy - 99)
+            title = f"已归位  {sum(i == n for i, n in enumerate(board) if n != 8)} / 8"
+            lines = ("点相邻拼图或用方向键移动空格", "按 1 到 8 排列，右下留空")
         else:
-            self._picture("lamp", 56, cx, cy - 79)
+            self._picture("lamp", 76, cx, cy - 99)
             title = f"已点亮  {sum(board)} / 9"
-            lines = ("点击星星会切换它和", "上、下、左、右的亮暗", "全部点亮即可过关")
-        label(self, cx, cy + 2, title, 18, INK, True, "center")
+            lines = ("点击会切换自己和上下左右", "全部点亮即可过关")
+        label(self, cx, cy - 22, title, 18, INK, True, "center")
         for i, line in enumerate(lines):
-            label(self, cx, cy + 40 + 25 * i, line, 14, SUB, anchor="center")
+            label(self, cx, cy + 15 + 25 * i, line, 13, SUB, anchor="center")
+        self._action(
+            "undo",
+            "",
+            "撤销一步",
+            cx - 102,
+            cy + 99,
+            98,
+            self.accent,
+            bool(game.get("history")) and not review,
+            base=SOFT,
+        )
+        self._action(
+            "hint", "", "提示一步", cx + 4, cy + 99, 98, self.accent, not review and "hint" not in game
+        )
+        label(self, cx, cy + 139, "使用辅助照常发奖，不计最佳成绩", 12, MUTED, anchor="center")
         for i, value in enumerate(board):
             row, col = divmod(i, 3)
             l, y = x + 10 + col * 102, cy - 151 + row * 102
-            self._tile(pet, i, (l, y, l + 98, y + 98), not slide or i in neighbors(board.index(8)))
+            self._tile(
+                pet, i, (l, y, l + 98, y + 98), not review and (not slide or i in neighbors(board.index(8)))
+            )
             if slide:
                 box(self, l, y, l + 98, y + 98, SOFT, 6, LINE)
                 if value != 8:
                     self._picture(pet + str(value), 96, l + 49, y + 49)
-                    box(self, l + 4, y + 4, l + 25, y + 25, "white", 6)
-                    label(self, l + 14, y + 14, str(value + 1), 12, self.accent, True, "center")
+                    box(self, l + 4, y + 4, l + 25, y + 25, MINT if value == i else "white", 6)
+                    label(
+                        self,
+                        l + 14,
+                        y + 14,
+                        str(value + 1),
+                        12,
+                        GREEN if value == i else self.accent,
+                        True,
+                        "center",
+                    )
             else:
                 box(self, l, y, l + 98, y + 98, "#ffedb4" if value else "#394477", 15)
                 if value:
                     self._picture("lamp", 56, l + 49, y + 49)
                 else:
                     label(self, l + 49, y + 49, "☆", 32, "#b3bff5", True, "center")
+
+                label(self, l + 12, y + 13, str(i + 1), 12, GOLD if value else "#dae4ff", True, "center")
+            if i == game.get("hint"):
+                self.create_rectangle(l + 3, y + 3, l + 95, y + 95, outline="#ff4081", width=5)
+                box(self, l + 26, y + 69, l + 72, y + 92, ROSE, 6)
+                label(self, l + 49, y + 80, "点我", 12, "white", True, "center")

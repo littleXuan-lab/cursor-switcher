@@ -109,6 +109,9 @@ class WindowStartupTest(unittest.TestCase):
                     if value == item:
                         click("qianxiao","flip",index)
             self.assertTrue(store.read()["qianxiao"].chest_ready)
+            self.assertIn("qianxiao", panel.results)
+            panel._end_review("qianxiao")
+            click("qianxiao", "lobby", "")
             click("qianxiao","tab","growth")
             click("qianxiao","chest","")
             self.assertEqual(store.read()["qianxiao"].coins,102)
@@ -129,12 +132,38 @@ class WindowStartupTest(unittest.TestCase):
                 g = store.read()["qianxiao"].game
                 self.assertEqual((g["mode"], g["skill"]), (mode, "voice"))
                 idx = pet_life.neighbors(g["board"].index(8))[0] if mode == "slide" else 0
-                click("qianxiao", "flip", idx)
+                if mode == "math":
+                    panel.event_generate("<KeyPress-1>")
+                    self.assertIn("qianxiao", panel.reviews)
+                    panel.buttons["qianxiao","flip",1].invoke()
+                    self.assertEqual(store.read()["qianxiao"].game["turns"],1)
+                elif mode=="slide":
+                    delta=idx-g["board"].index(8)
+                    key={3:"Down",-3:"Up",1:"Right",-1:"Left"}[delta]
+                    panel.event_generate(f"<KeyPress-{key}>")
+                else:
+                    click("qianxiao", "flip", idx)
                 click("select", "qingxue")
                 self.assertFalse(store.read()["qingxue"].game)
                 click("select", "qianxiao")
                 self.assertEqual(store.read()["qianxiao"].game["turns"], 1)
+                if mode != "math":
+                    click("qianxiao", "undo", "")
+                    self.assertEqual(store.read()["qianxiao"].game["board"],g["board"])
+                    click("qianxiao", "hint", "")
+                    self.assertIn("hint",store.read()["qianxiao"].game)
                 click("qianxiao", "quit", "")
+            click("qianxiao","train","voice")
+            deck=store.read()["qianxiao"].game["deck"]
+            other=next(i for i,key in enumerate(deck) if key!=deck[0])
+            panel.event_generate("<KeyPress-q>")
+            click("qianxiao","flip",other)
+            self.assertIn("qianxiao",panel.reviews)
+            panel.buttons["qianxiao","flip",3].invoke()
+            self.assertEqual(store.read()["qianxiao"].game["open"], [0,other])
+            panel._end_review("qianxiao")
+            click("qianxiao","flip",3)
+            self.assertEqual(store.read()["qianxiao"].game["open"], [3])
             apply_cursor.assert_not_called()
 
     def test_character_art_and_compact_controls(self):

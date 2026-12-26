@@ -138,6 +138,50 @@ def toggle(board, index):
         board[i] = not board[i]
 
 
+ADJACENT = tuple(neighbors(i) for i in range(9))
+BOARD_LIMITS = {"lights": 12, "slide": 60}
+
+
+def suggest_move(mode, board):
+    """Return a cell on a shortest path. Only 3x3 boards are supported."""
+    if mode == "lights":
+        # Pressing a switch twice cancels it. On this grid every pattern has one solution.
+        for mask in range(1, 512):
+            trial = board.copy()
+            for i in range(9):
+                if mask & (1 << i):
+                    toggle(trial, i)
+            if all(trial):
+                return (mask & -mask).bit_length() - 1
+    elif mode == "slide":
+        # Grow one layer at a time from each end. Carry the first move
+        # on the player's side, and the move toward the goal on the other.
+        start, goal = tuple(board), tuple(range(9))
+        frontiers = [[start], [goal]]
+        seen = [{start: None}, {goal: None}]
+        side = 0
+        while all(frontiers):
+            layer = []
+            for state in frontiers[side]:
+                blank = state.index(8)
+                for cell in ADJACENT[blank]:
+                    tiles = list(state)
+                    tiles[blank], tiles[cell] = tiles[cell], tiles[blank]
+                    child = tuple(tiles)
+                    if child in seen[side]:
+                        continue
+                    if side == 0:
+                        seen[0][child] = cell if state == start else seen[0][state]
+                    else:
+                        seen[1][child] = blank
+                    if child in seen[1 - side]:
+                        return seen[0][child] if child != start else seen[1][child]
+                    layer.append(child)
+            frontiers[side] = layer
+            side = 1 - side
+    raise Unavailable("当前棋盘没有可用提示。")
+
+
 def question():
     a, b = random.randint(4, 30), random.randint(2, 12)
     op = random.choice(("+", "−", "×"))
@@ -201,6 +245,7 @@ class Profile:
     wins: int = 0
     collected: bool = False
     game: dict = field(default_factory=dict)
+    records: dict = field(default_factory=dict)
 
     @property
     def rank(self):
@@ -270,6 +315,12 @@ class Profile:
         game["result"] = "win" if won else "loss"
         if not won:
             return "本局未过关，再试一次吧。"
+        mode = game.get("mode", "train")
+        score = game["score"] if mode == "math" else game["turns"]
+        best = self.records.get(mode)
+        if not game.get("assisted") and (best is None or (score > best if mode == "math" else score < best)):
+            self.records[mode] = score
+            game["new_record"] = True
         self.complete("win")
         if self.wins >= DAILY_WINS:
             return "挑战成功！今日奖励已领完。"
@@ -302,12 +353,39 @@ class Profile:
             if index not in neighbors(blank):
                 raise Unavailable("请选择空格旁边的拼图。")
             board[index], board[blank] = board[blank], board[index]
-            won, limit = board == list(range(9)), 60
+            game.setdefault("history", []).append(blank)
+            won = board == list(range(9))
         else:
             toggle(board, index)
-            won, limit = all(board), 12
+            game.setdefault("history", []).append(index)
+            won = all(board)
+        game.pop("hint", None)
         game["turns"] += 1
-        return self._finish(won) if won or game["turns"] >= limit else ""
+        return self._finish(won) if won or game["turns"] >= BOARD_LIMITS[mode] else ""
+
+    def _assist(self, action):
+        game = self.game
+        mode = game.get("mode")
+        if mode not in BOARD_LIMITS or game["result"]:
+            raise Unavailable("需要先开始拼图或点亮星空。")
+        board = game["board"]
+        if action == "hint":
+            game["hint"] = suggest_move(mode, board)
+            note = "点击高亮格子即可前进一步。"
+        else:
+            if not game.get("history"):
+                raise Unavailable("暂无可撤销的操作。")
+            index = game["history"].pop()
+            if mode == "slide":
+                blank = board.index(8)
+                board[blank], board[index] = board[index], board[blank]
+            else:
+                toggle(board, index)
+            game.pop("hint", None)
+            game["turns"] -= 1
+            note = "已撤销一步。"
+        game["assisted"] = True
+        return note + "本局照常发奖，不计最佳成绩。"
 
     def _flip(self, index):
         game = self.game
@@ -356,6 +434,8 @@ class Profile:
             if self.wins >= DAILY_WINS:
                 return "自由练习开始，今日胜场奖励已领完。"
             return f"{SKILLS[key]}训练 · {GAMES[action][2]}。"
+        if action in ("hint", "undo"):
+            return self._assist(action)
         if action == "quit":
             self.game = {}
             return "已退出本局，未消耗奖励次数。"
@@ -451,6 +531,9 @@ class LifeStore:
             return {pet: self._load(db, pet, now) for pet in NAMES}
 
     def perform(self, pet, action, key=""):
+        return self.perform_with_profile(pet, action, key)[0]
+
+    def perform_with_profile(self, pet, action, key="", expected_game=None):
         # Read and mutate under the same lock, including across multiple app windows.
         if pet not in NAMES:
             raise ValueError(pet)
@@ -458,9 +541,11 @@ class LifeStore:
             db.execute("BEGIN IMMEDIATE")
             now = int(self.clock())
             profile = self._load(db, pet, now)
+            if expected_game is not None and expected_game != profile.game:
+                raise Unavailable("游戏进度已在其他窗口更新，请按新画面操作。")
             old_rank = profile.rank
             result = profile.act(pet, action, key, now)
             db.execute("INSERT OR REPLACE INTO profiles VALUES (?,?)", (pet, json.dumps(asdict(profile))))
             if old_rank < profile.rank:
                 result += f" 达到「{profile.bond.name}」，新工作薪酬 +{profile.bond.pay}%。"
-            return result
+            return result, profile

@@ -270,6 +270,7 @@ class LifeTests(unittest.TestCase):
                 act("flip", (options.index(p.game["answer"]) + int(i < mistakes)) % 4)
             self.assertEqual(p.game["result"], "loss" if mistakes > 1 else "win")
         self.assertEqual((p.wins, p.coins, p.tasks), (3, 90, ["win"]))
+        self.assertEqual(p.records, {"lights": 4, "slide": 1, "math": 6})
         self.assertEqual(p.skills, {"ideas": 3, "voice": 3, "craft": 3})
 
     def test_new_games_persist_and_expire(self):
@@ -283,6 +284,55 @@ class LifeTests(unittest.TestCase):
             p.act("qianxiao", "flip", 6, 1)
             self.assertEqual((p.game["result"], p.wins), ("loss", 0))
             self.store.perform("qianxiao", "quit", "")
+
+    def test_puzzle_help_undo_and_rewards(self):
+        for mode in ("lights", "slide"):
+            pet = "qianxiao"
+
+            def act(action, key=""):
+                return self.store.perform_with_profile(pet, action, key)[1]
+
+            p = act(mode, "voice")
+            start = p.game["board"]
+            with self.assertRaises(Unavailable):
+                act("undo")
+            p = act("hint")
+            p = act("flip", p.game["hint"])
+            self.assertNotIn("hint", p.game)
+            p = act("undo")
+            self.assertEqual((p.game["turns"], p.game["board"]), (0, start))
+            for _ in range(15):
+                p = act("hint")
+                p = act("flip", p.game["hint"])
+                if p.game["result"]:
+                    break
+            self.assertEqual(p.game["result"], "win")
+            self.assertNotIn(mode, p.records)
+            for action in ("undo", "hint"):
+                with self.assertRaises(Unavailable):
+                    act(action)
+        self.assertEqual((p.wins, p.coins, p.skills), (2, 80, {"voice": 6}))
+
+    def test_personal_best_and_stale_window(self):
+        pet = "qingxue"
+        self.store.perform(pet, "math", "ideas")
+        g = self.store.read()[pet].game
+        self.store.perform(pet, "flip", g["choices"].index(g["answer"]))
+        with self.assertRaises(Unavailable):
+            self.store.perform_with_profile(pet, "flip", 0, g)
+        for mistakes in (1, 0, 1):
+            g = self.store.read()[pet].game
+            if g["result"]:
+                self.store.perform(pet, "math", "ideas")
+                g = self.store.read()[pet].game
+            for i in range(g["turns"], 6):
+                g = self.store.read()[pet].game
+                answer = g["choices"].index(g["answer"])
+                self.store.perform(pet, "flip", (answer + int(i == 5 and mistakes)) % 4)
+            self.assertEqual(self.store.read()[pet].game["result"], "win")
+        self.now += 86400
+        self.assertEqual(self.store.read()[pet].records, {"math": 6})
+        self.assertFalse(self.store.read()["qianxiao"].records)
 
     def test_out_of_turns_no_reward(self):
         p = Profile(updated=0)
