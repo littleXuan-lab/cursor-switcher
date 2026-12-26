@@ -62,8 +62,34 @@ class WindowStartupTest(unittest.TestCase):
         self.assertTrue(ui._empty_card.winfo_ismapped())
         ui._set_category("all")
         ui._select_theme(ui.themes[1])
+        self.settle()
+        ui.canvas.yview_moveto(0.35)
+        self.settle()
+        saved_position = ui.canvas.yview()
+        cards = dict(ui._card_widgets)
         ui._switch_view("pet")
         self.settle()
+
+        remaps = []
+        ui.cursor_page.bind("<Map>", lambda e: remaps.append(e.widget), add=True)
+        ui.cursor_page.bind("<Unmap>", lambda e: remaps.append(e.widget), add=True)
+        ui.tk_focusNext()  # Load Tk's focus traversal procedures.
+        with patch.object(ui, "_reload_themes") as reload_themes, patch.object(ui, "_build_card") as build:
+            for view in ("cursor", "cursor", "pet", "cursor", "pet"):
+                ui._switch_view(view)
+                self.settle()
+                self.assertTrue(ui.cursor_page.winfo_ismapped())
+                self.assertTrue(ui.pet_page.winfo_ismapped())
+                expected = ui.cursor_page if view == "cursor" else ui.pet_page
+                self.assertIs(ui.page_host.winfo_children()[-1], expected)
+                self.assertEqual(ui.canvas.yview(), saved_position)
+                self.assertEqual(ui._card_widgets, cards)
+                self.assertIs(ui.selected_theme, ui.themes[1])
+                for key, button in (("cursor", ui._tab_btns["all"]), ("pet", ui.pet_selectors["qianxiao"])):
+                    self.assertEqual(int(ui.tk.call("tk::FocusOK", str(button))), int(view == key))
+            reload_themes.assert_not_called()
+            build.assert_not_called()
+        self.assertEqual(remaps, [])
         ui.iconify()
         ui.update()
         self.assertEqual(float(ui.attributes("-alpha")), 0)

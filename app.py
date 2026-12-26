@@ -330,8 +330,8 @@ class CursorSwitcherApp(tk.Tk):
         self.page_host.pack(fill="both", expand=True)
 
         # 页面 A：鼠标样式切换器
-        self.cursor_page = tk.Frame(self.page_host, bg=BG_APP)
-        self.cursor_page.pack(fill="both", expand=True)
+        self.cursor_page = self._make_page("cursor")
+        self.cursor_page.place(x=0, y=0, relwidth=1, relheight=1)
         body = self.cursor_page
 
         # 左侧区域
@@ -402,7 +402,7 @@ class CursorSwitcherApp(tk.Tk):
         self._build_inspector()
 
         # 页面 B：桌面宠物控制台
-        self.pet_page = tk.Frame(self.page_host, bg=BG_APP)
+        self.pet_page = self._make_page("pet")
         self._init_pet_state()
         self._update_nav_styles()
 
@@ -722,7 +722,7 @@ class CursorSwitcherApp(tk.Tk):
         # 仅在鼠标位于左侧列表区上方时滚动
         x, y = self.winfo_pointerxy()
         widget = self.winfo_containing(x, y)
-        if widget and str(widget).startswith(str(self.canvas)):
+        if self.current_view == "cursor" and widget and str(widget).startswith(str(self.canvas)):
             self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
 
     def _render_cards(self) -> None:
@@ -1158,18 +1158,31 @@ class CursorSwitcherApp(tk.Tk):
     # 桌面宠物控制台页面 & 一键套装联动
     # ==========================================================================
 
+    def _make_page(self, view: str) -> tk.Frame:
+        # Stacked pages stay mapped. Skip covered controls during Tab traversal,
+        # leaving Tk's normal focus policy in effect for the visible page.
+        name = f"{view}Page"
+        focus = self.register(lambda _widget: "" if self.current_view == view else "0")
+        self.option_add(f"*{name}*takeFocus", focus)
+        return tk.Frame(self.page_host, name=name, bg=BG_APP)
+
     def _switch_view(self, view: str) -> None:
+        if view == self.current_view:
+            return
+        if view == "pet" and not self._pet_ready:
+            self._build_pet_page()
+            self.pet_page.place(x=0, y=0, relwidth=1, relheight=1)
+
+        # Mapping hundreds of native child windows on every visit is expensive.
+        # Keep both pages in place, including the existing scroll position.
         self.current_view = view
         self._update_nav_styles()
+        self._nav_btns[view].focus_set()
         if view == "cursor":
-            self.pet_page.pack_forget()
-            self.cursor_page.pack(fill="both", expand=True)
+            self.cursor_page.tkraise()
             self._schedule_cards()
         else:
-            if not self._pet_ready:
-                self._build_pet_page()
-            self.cursor_page.pack_forget()
-            self.pet_page.pack(fill="both", expand=True)
+            self.pet_page.tkraise()
             self._refresh_pet_ui()
 
     def _update_nav_styles(self) -> None:
