@@ -42,7 +42,8 @@ DANGER = "#ef4444"
 FONT_FAMILY = "Microsoft YaHei UI"
 
 # Only the two built-in character themes have a matching desktop pet.
-PET_THEMES = {"builtin_01_qingxue": "晴雪", "builtin_02_qianxiao": "千筱"}
+PET_THEMES = {"builtin_01_qingxue": "qingxue", "builtin_02_qianxiao": "qianxiao"}
+PET_NAMES = {"qingxue": "顾晴雪", "qianxiao": "千筱"}
 
 
 def enable_hidpi() -> None:
@@ -276,6 +277,13 @@ class CursorSwitcherApp(tk.Tk):
             command=self._show_restore_menu,
         )
         self.restore_btn.pack(side="left")
+        # At narrow widths, keep primary actions reachable before showing the theme badge.
+        def fit_badge(event):
+            if event.width < 1220:
+                self.active_badge.pack_forget()
+            elif not self.active_badge.winfo_manager():
+                self.active_badge.pack(side="left")
+        header.bind("<Configure>", fit_badge)
 
         # 2. 主内容容器（在「鼠标样式」与「桌面宠物」两页之间切换）
         self.page_host = tk.Frame(self, bg=BG_APP)
@@ -360,9 +368,9 @@ class CursorSwitcherApp(tk.Tk):
 
         # 3. 底部状态栏
         status_bar = tk.Frame(self, bg=BG_SURFACE, height=34)
-        status_bar.pack(fill="x", side="bottom")
+        status_bar.pack(fill="x", side="bottom", before=self.page_host)
         status_bar.pack_propagate(False)
-        tk.Frame(self, bg=BORDER_COLOR, height=1).pack(fill="x", side="bottom")
+        tk.Frame(self, bg=BORDER_COLOR, height=1).pack(fill="x", side="bottom", before=self.page_host)
 
         self.status_label = tk.Label(
             status_bar,
@@ -843,6 +851,8 @@ class CursorSwitcherApp(tk.Tk):
 
     def _select_theme(self, theme: ce.CursorTheme) -> None:
         self.selected_theme = theme
+        if theme.id in PET_THEMES:
+            self._select_pet(PET_THEMES[theme.id])
         self._refresh_card_highlights()
 
         cat_zh = {
@@ -931,7 +941,7 @@ class CursorSwitcherApp(tk.Tk):
             ok = pb.control_qianxiao(*commands)
         else:
             ok = pb.send_pet_commands(commands, auto_start=True)
-        name = PET_THEMES[theme.id]
+        name = PET_NAMES[PET_THEMES[theme.id]]
         if ok:
             label = "全身巡逻" if patrol else "敲键盘桌台"
             self._set_status(f"已应用「{theme.name}」并为{name}开启{label}。在「桌面宠物」里可以换装或关闭。")
@@ -1118,6 +1128,8 @@ class CursorSwitcherApp(tk.Tk):
             self._switch_view("pet")
 
     def _build_pet_page(self) -> None:
+        self.control_pet = "qianxiao" if pb.qianxiao_hwnd() and not pb.is_pet_running() else "qingxue"
+        self.pet_cards = {}
         wrap = tk.Frame(self.pet_page, bg=BG_APP)
         wrap.pack(fill="both", expand=True, padx=20, pady=16)
 
@@ -1133,9 +1145,9 @@ class CursorSwitcherApp(tk.Tk):
             highlightbackground=BORDER_COLOR,
             highlightthickness=1,
             padx=14,
-            pady=12,
+            pady=6,
         )
-        hero.pack(fill="x", pady=(0, 10))
+        hero.pack(fill="x", pady=(0, 8))
 
         hero_top = tk.Frame(hero, bg=BG_SURFACE)
         hero_top.pack(fill="x")
@@ -1233,7 +1245,7 @@ class CursorSwitcherApp(tk.Tk):
 
         # 形态切换行
         mode_row = tk.Frame(hero, bg=BG_SURFACE)
-        mode_row.pack(fill="x", pady=(10, 0))
+        mode_row.pack(fill="x", pady=(6, 0))
         self._pet_view_btns: Dict[str, tk.Button] = {}
         for vkey, vtext, vcmd in (
             ("bongo_desk", "🎹 敲键盘桌台模式", pb.IDM_VIEW_BONGO_DESK),
@@ -1247,11 +1259,14 @@ class CursorSwitcherApp(tk.Tk):
                 bd=0,
                 pady=6,
                 cursor="hand2",
-                command=lambda c=vcmd, k=vkey: self._pet_cmd([c], f"已切换为 {vtext}"),
+                command=lambda c=vcmd, label=vtext: self._pet_cmd(
+                    [c], f"已切换为 {label}", pet="qingxue"
+                ),
             )
             mb.pack(side="left", fill="x", expand=True, padx=3)
             self._pet_view_btns[vkey] = mb
 
+        self._bind_pet_card(hero, "qingxue")
         self._build_qianxiao_card(left_col)
 
         # 2) 一键套装联动卡片（鼠标样式 + 服装 + 桌台同步换！）
@@ -1352,19 +1367,70 @@ class CursorSwitcherApp(tk.Tk):
         )
         right_col.pack(side="right", fill="both", expand=True)
 
-        # 服装切换
-        tk.Label(
-            right_col,
-            text="👗 顾晴雪 · 换装与桌宠控制",
-            font=(FONT_FAMILY, 9, "bold"),
-            fg=TEXT_PRIMARY,
-            bg=BG_SURFACE,
-        ).pack(anchor="w", pady=(0, 6))
+        title = tk.Frame(right_col, bg=BG_SURFACE)
+        title.pack(fill="x", pady=(0, 6))
+        tk.Label(title, text="当前控制", font=(FONT_FAMILY, 9, "bold"),
+                 bg=BG_SURFACE, fg=TEXT_PRIMARY).pack(side="left", padx=(0, 10))
+        self.pet_selectors = {}
+        for key, name in PET_NAMES.items():
+            btn = tk.Button(title, text=name, font=(FONT_FAMILY, 9, "bold"), cursor="hand2",
+                            pady=3, padx=12, bd=0, relief="flat",
+                            command=lambda target=key: self._select_pet(target))
+            btn.pack(side="left", padx=2)
+            self.pet_selectors[key] = btn
+        self.control_body = tk.Frame(right_col, bg=BG_SURFACE)
+        self.control_body.pack(fill="both", expand=True)
+        self.control_body.pack_propagate(False)
+        self.control_body.bind("<Configure>", self._fit_pet_controls)
+        self._build_pet_controls()
+
+    def _bind_pet_card(self, card: tk.Frame, pet: str) -> None:
+        self.pet_cards[pet] = card
+
+        def bind(widget):
+            if isinstance(widget, (tk.Button, tk.Menubutton)):
+                return
+            widget.configure(cursor="hand2")
+            widget.bind("<Button-1>", lambda _event: self._select_pet(pet))
+            for child in widget.winfo_children():
+                bind(child)
+
+        bind(card)
+
+    def _select_pet(self, pet: str) -> None:
+        # Selection must never start a pet or apply a cursor theme.
+        if self.control_pet != pet:
+            self.control_pet = pet
+            self._build_pet_controls()
+            if self.current_view == "pet":
+                self._set_status(f"当前控制{PET_NAMES[pet]}，右侧设置只对她生效。")
+        self._refresh_pet_ui()
+
+    def _fit_pet_controls(self, event=None) -> None:
+        small = self.control_body.winfo_height() < 560
+        narrow = self.control_body.winfo_width() < 625
+        for group in (self._outfit_btns, self._skin_btns, self._pet_scale_btns,
+                      self._action_btns, self._toggle_btns):
+            for button in group.values():
+                button.configure(pady=0 if small else 4)
+        for button, label in self._long_labels.items():
+            button.configure(text=label.split(" ", 1)[-1] if narrow else label)
+
+    def _build_pet_controls(self) -> None:
+        right_col = self.control_body
+        for child in right_col.winfo_children():
+            child.destroy()
+        pet = self.control_pet
+        is_qianxiao = pet == "qianxiao"
+        self.control_outfits = pb.QIANXIAO_OUTFITS if is_qianxiao else pb.OUTFITS
+        skins = pb.QIANXIAO_SKINS if is_qianxiao else pb.DESK_SKINS
+        directory = pb.QIANXIAO_DIR if is_qianxiao else pb.PET_DIR
+        self._long_labels = {}
 
         outfit_grid = tk.Frame(right_col, bg=BG_SURFACE)
-        outfit_grid.pack(fill="x", pady=(0, 10))
+        outfit_grid.pack(fill="x", pady=(0, 6))
         self._outfit_btns: Dict[str, tk.Button] = {}
-        for idx, (oid, olabel, ocmd, ocolor) in enumerate(pb.OUTFITS):
+        for idx, (oid, olabel, ocmd, ocolor) in enumerate(self.control_outfits):
             r, c = divmod(idx, 4)
             ob = tk.Button(
                 outfit_grid,
@@ -1372,9 +1438,9 @@ class CursorSwitcherApp(tk.Tk):
                 font=(FONT_FAMILY, 9),
                 relief="flat",
                 bd=0,
-                pady=7,
+                pady=5,
                 cursor="hand2",
-                command=lambda cmd=ocmd, name=olabel: self._pet_cmd([cmd], f"👗 桌面宠物已换装：{name}"),
+                command=lambda cmd=ocmd, name=olabel: self._pet_cmd([cmd], f"换装 · {name}"),
             )
             ob.grid(row=r, column=c, sticky="ew", padx=3, pady=3)
             outfit_grid.grid_columnconfigure(c, weight=1, uniform="o_col")
@@ -1387,25 +1453,26 @@ class CursorSwitcherApp(tk.Tk):
             font=(FONT_FAMILY, 9, "bold"),
             fg=TEXT_PRIMARY,
             bg=BG_SURFACE,
-        ).pack(anchor="w", pady=(0, 6))
+        ).pack(anchor="w", pady=(0, 4))
 
         skin_row = tk.Frame(right_col, bg=BG_SURFACE)
-        skin_row.pack(fill="x", pady=(0, 10))
+        skin_row.pack(fill="x", pady=(0, 6))
         self._skin_btns: Dict[str, tk.Button] = {}
-        for idx, (sid, slabel, scmd, _scol) in enumerate(pb.DESK_SKINS):
+        for idx, (sid, slabel, scmd, _scol) in enumerate(skins):
             sb = tk.Button(
                 skin_row,
                 text=slabel,
                 font=(FONT_FAMILY, 9),
                 relief="flat",
                 bd=0,
-                pady=7,
+                pady=5,
                 cursor="hand2",
                 command=lambda cmd=scmd, name=slabel: self._pet_cmd([cmd], f"🖥 桌台皮肤已切换：{name}"),
             )
             sb.grid(row=0, column=idx, sticky="ew", padx=3)
             skin_row.grid_columnconfigure(idx, weight=1, uniform="s_col")
             self._skin_btns[sid] = sb
+            self._long_labels[sb] = slabel
 
         # 桌宠缩放比例
         tk.Label(
@@ -1414,10 +1481,10 @@ class CursorSwitcherApp(tk.Tk):
             font=(FONT_FAMILY, 9, "bold"),
             fg=TEXT_PRIMARY,
             bg=BG_SURFACE,
-        ).pack(anchor="w", pady=(0, 6))
+        ).pack(anchor="w", pady=(0, 4))
 
         scale_row = tk.Frame(right_col, bg=BG_SURFACE)
-        scale_row.pack(fill="x", pady=(0, 10))
+        scale_row.pack(fill="x", pady=(0, 6))
         self._pet_scale_btns: Dict[float, tk.Button] = {}
         for idx, (sval, slbl, scmd) in enumerate(pb.SCALES):
             b = tk.Button(
@@ -1426,9 +1493,9 @@ class CursorSwitcherApp(tk.Tk):
                 font=(FONT_FAMILY, 9),
                 relief="flat",
                 bd=0,
-                pady=6,
+                pady=4,
                 cursor="hand2",
-                command=lambda cmd=scmd, lbl=slbl: self._pet_cmd([cmd], f"🔍 桌宠缩放已调整为 {lbl}"),
+                command=lambda cmd=scmd, lbl=slbl: self._pet_cmd([cmd], f"缩放 · {lbl}"),
             )
             b.grid(row=0, column=idx, sticky="ew", padx=3)
             scale_row.grid_columnconfigure(idx, weight=1, uniform="sc_col")
@@ -1441,10 +1508,11 @@ class CursorSwitcherApp(tk.Tk):
             font=(FONT_FAMILY, 9, "bold"),
             fg=TEXT_PRIMARY,
             bg=BG_SURFACE,
-        ).pack(anchor="w", pady=(0, 6))
+        ).pack(anchor="w", pady=(0, 4))
 
         act_row = tk.Frame(right_col, bg=BG_SURFACE)
-        act_row.pack(fill="x", pady=(0, 10))
+        act_row.pack(fill="x", pady=(0, 6))
+        self._action_btns = {}
         for idx, (albl, acmd) in enumerate(pb.ACTIONS):
             b = tk.Button(
                 act_row,
@@ -1455,12 +1523,14 @@ class CursorSwitcherApp(tk.Tk):
                 activebackground="#e2e8f0",
                 relief="flat",
                 bd=0,
-                pady=6,
+                pady=4,
                 cursor="hand2",
                 command=lambda cmd=acmd, lbl=albl: self._pet_cmd([cmd], f"已触发动作：{lbl}"),
             )
             b.grid(row=0, column=idx, sticky="ew", padx=3)
             act_row.grid_columnconfigure(idx, weight=1, uniform="act_col")
+            self._action_btns[acmd] = b
+            self._long_labels[b] = albl
 
         # 行为开关
         tk.Label(
@@ -1469,10 +1539,10 @@ class CursorSwitcherApp(tk.Tk):
             font=(FONT_FAMILY, 9, "bold"),
             fg=TEXT_PRIMARY,
             bg=BG_SURFACE,
-        ).pack(anchor="w", pady=(0, 6))
+        ).pack(anchor="w", pady=(0, 4))
 
         tog_grid = tk.Frame(right_col, bg=BG_SURFACE)
-        tog_grid.pack(fill="x", pady=(0, 8))
+        tog_grid.pack(fill="x", pady=(0, 2))
         self._toggle_btns: Dict[str, tk.Button] = {}
         for idx, (tkey, tlbl, tcmd) in enumerate(pb.TOGGLES):
             r, c = divmod(idx, 3)
@@ -1482,11 +1552,11 @@ class CursorSwitcherApp(tk.Tk):
                 font=(FONT_FAMILY, 9),
                 relief="flat",
                 bd=0,
-                pady=6,
+                pady=4,
                 cursor="hand2",
                 command=lambda cmd=tcmd, lbl=tlbl: self._pet_cmd([cmd], f"已切换开关：{lbl}"),
             )
-            tb.grid(row=r, column=c, sticky="ew", padx=3, pady=3)
+            tb.grid(row=r, column=c, sticky="ew", padx=3, pady=2)
             tog_grid.grid_columnconfigure(c, weight=1, uniform="tog_col")
             self._toggle_btns[tkey] = tb
 
@@ -1503,21 +1573,25 @@ class CursorSwitcherApp(tk.Tk):
             relief="flat",
             bd=0,
             padx=10,
-            pady=6,
+            pady=4,
             cursor="hand2",
-            command=lambda: subprocess.Popen(["explorer", str(pb.PET_DIR)]),
+            command=lambda: subprocess.Popen(["explorer", str(directory)]),
         ).pack(side="left")
 
+        self._fit_pet_controls()
+        # The optional legacy-instance switch only applies to Qingxue.
+        if is_qianxiao:
+            return
         tk.Button(
             foot_row,
-            text="🔄 切换为内置版桌宠实例",
+            text="🔄 切换为内置版晴雪",
             font=(FONT_FAMILY, 8),
             bg=BG_SUBTLE,
             fg=TEXT_SECONDARY,
             relief="flat",
             bd=0,
             padx=10,
-            pady=6,
+            pady=4,
             cursor="hand2",
             command=self._pet_restart_bundled,
         ).pack(side="right")
@@ -1525,7 +1599,7 @@ class CursorSwitcherApp(tk.Tk):
     def _build_qianxiao_card(self, parent: tk.Frame) -> None:
         card = tk.Frame(parent, bg=BG_SURFACE, highlightbackground=BORDER_COLOR,
                         highlightthickness=1, padx=12, pady=8)
-        card.pack(fill="x", pady=(0, 10))
+        card.pack(fill="x", pady=(0, 8))
         icon = pb.QIANXIAO_DIR / "bongo_assets" / "tray_icon.png"
         if icon.is_file():
             with Image.open(icon) as im:
@@ -1547,7 +1621,7 @@ class CursorSwitcherApp(tk.Tk):
         self.qianxiao_start.pack(side="right", padx=6)
         row = tk.Frame(controls, bg=BG_SURFACE)
         row.pack(fill="x", pady=(6, 0))
-        for name, cmd in pb.QIANXIAO_OUTFITS:
+        for _, name, cmd, _ in pb.QIANXIAO_OUTFITS:
             tk.Button(row, text=name, bg="#fff1f5", fg="#9d174d", **style,
                       command=lambda c=cmd: self._qianxiao_cmd(c)).pack(side="left", fill="x", expand=True, padx=2)
         # Keep both mode buttons accessible beside the avatar.
@@ -1562,6 +1636,7 @@ class CursorSwitcherApp(tk.Tk):
         tk.Button(view_row, text="立刻巡逻", bg=BG_SUBTLE, fg=TEXT_PRIMARY, **style,
                   command=lambda: self._qianxiao_cmd(pb.IDM_PATROL_NOW)).pack(side="left", padx=(4, 0))
         more = tk.Menubutton(row, text="更多 ▾", bg=BG_SUBTLE, fg=TEXT_PRIMARY, **style)
+        more.bind("<Button-1>", lambda _event: self._select_pet("qianxiao"))
         menu = tk.Menu(more, tearoff=False)
         more.configure(menu=menu)
         more.pack(side="left", padx=(4, 0))
@@ -1577,8 +1652,7 @@ class CursorSwitcherApp(tk.Tk):
         menu.add_command(label="挥手", command=lambda: self._qianxiao_cmd(pb.IDM_STATE_WAVE))
         menu.add_command(label="跳跃", command=lambda: self._qianxiao_cmd(pb.IDM_STATE_JUMP))
         menu.add_separator()
-        for name, cmd in [("樱雪初晴", 2031), ("冰晶蓝", 2032), ("极夜霓虹", 2033),
-                          ("抹茶拿铁", 2034), ("冬日暖咖", 2035)]:
+        for _, name, cmd, _ in pb.QIANXIAO_SKINS:
             menu.add_command(label=name, command=lambda c=cmd: self._qianxiao_cmd(c))
         menu.add_separator()
         for _, name, cmd in pb.SCALES:
@@ -1586,10 +1660,10 @@ class CursorSwitcherApp(tk.Tk):
         menu.add_separator()
         menu.add_command(label="回到角落", command=lambda: self._qianxiao_cmd(pb.IDM_HOME))
 
+        self._bind_pet_card(card, "qianxiao")
+
     def _qianxiao_cmd(self, *commands: int) -> None:
-        ok = pb.control_qianxiao(*commands)
-        self._set_status("已发送千筱桌宠指令。" if ok else "千筱未响应，请检查桌宠文件和运行环境。")
-        self.after(300, self._refresh_pet_ui)
+        self._pet_cmd(list(commands), "已发送桌宠指令。", pet="qianxiao")
 
     def _poll_pet_status(self) -> None:
         self._refresh_pet_ui()
@@ -1597,7 +1671,14 @@ class CursorSwitcherApp(tk.Tk):
 
     def _refresh_pet_ui(self) -> None:
         q_running = bool(pb.qianxiao_hwnd())
-        view = pb.qianxiao_view()
+        configs = {key: pb.read_pet_config(key) for key in PET_NAMES}
+        for key, selector in self.pet_selectors.items():
+            active = key == self.control_pet
+            accent = "#be185d" if key == "qianxiao" else PRIMARY
+            selector.configure(bg=accent if active else BG_SUBTLE, fg="white" if active else TEXT_SECONDARY)
+            self.pet_cards[key].configure(highlightbackground=accent if active else BORDER_COLOR,
+                                          highlightthickness=2 if active else 1)
+        view = configs["qianxiao"]["pet_view"]
         for key, button in self.qianxiao_modes.items():
             button.configure(bg=PRIMARY if key == view else BG_SUBTLE,
                              fg="white" if key == view else TEXT_PRIMARY)
@@ -1607,7 +1688,7 @@ class CursorSwitcherApp(tk.Tk):
         self.qianxiao_start.configure(text="唤起千筱" if q_running else "启动千筱")
         self.qianxiao_stop.configure(state="normal" if q_running else "disabled")
         running = pb.is_pet_running()
-        cfg = pb.read_pet_config()
+        cfg = configs[self.control_pet]
 
         if running:
             self._nav_btns["pet"].configure(text="🐾 桌面宠物 ●")
@@ -1621,7 +1702,7 @@ class CursorSwitcherApp(tk.Tk):
             self.pet_stop_btn.configure(state="disabled")
 
         # 同步高亮当前形态 / 服装 / 皮肤 / 缩放 / 开关
-        cur_view = str(cfg.get("pet_view", "bongo_desk"))
+        cur_view = configs["qingxue"]["pet_view"]
         for vk, btn in self._pet_view_btns.items():
             if vk == cur_view:
                 btn.configure(bg=PRIMARY, fg="#ffffff")
@@ -1629,7 +1710,7 @@ class CursorSwitcherApp(tk.Tk):
                 btn.configure(bg=BG_SUBTLE, fg=TEXT_SECONDARY)
 
         cur_outfit = str(cfg.get("outfit_id", "cyber"))
-        color_map = {oid: ocol for oid, _, _, ocol in pb.OUTFITS}
+        color_map = {oid: ocol for oid, _, _, ocol in self.control_outfits}
         for oid, btn in self._outfit_btns.items():
             if oid == cur_outfit:
                 btn.configure(bg=color_map.get(oid, PRIMARY), fg="#ffffff", font=(FONT_FAMILY, 9, "bold"))
@@ -1660,6 +1741,7 @@ class CursorSwitcherApp(tk.Tk):
                 btn.configure(text=f"○ {tlbl}", bg=BG_SUBTLE, fg=TEXT_MUTED, font=(FONT_FAMILY, 9))
 
     def _pet_start(self) -> None:
+        self._select_pet("qingxue")
         if not pb.is_pet_available():
             messagebox.showerror("缺少桌宠文件", f"未在 {pb.PET_DIR} 找到内置桌宠文件。")
             return
@@ -1674,16 +1756,19 @@ class CursorSwitcherApp(tk.Tk):
         self.after(250, self._refresh_pet_ui)
 
     def _pet_stop(self) -> None:
+        self._select_pet("qingxue")
         pb.stop_pet()
         self._set_status("⏹ 已关闭桌面宠物。")
         self.after(250, self._refresh_pet_ui)
 
     def _pet_wake(self) -> None:
+        self._select_pet("qingxue")
         pb.wake_pet()
         self._set_status("👋 已唤起桌面宠物！")
         self.after(250, self._refresh_pet_ui)
 
     def _pet_restart_bundled(self) -> None:
+        self._select_pet("qingxue")
         ok = pb.restart_with_bundled_pet()
         if ok:
             self._set_status("🔄 已切换运行内置版桌面宠物，所有联动遥控指令已就绪。")
@@ -1691,13 +1776,17 @@ class CursorSwitcherApp(tk.Tk):
             self._set_status("⚠️ 重启内置桌宠失败。")
         self.after(300, self._refresh_pet_ui)
 
-    def _pet_cmd(self, cmds: List[int], toast: str) -> None:
-        ok = pb.send_pet_commands(cmds, auto_start=True)
-        if ok:
-            self._set_status(toast)
-            self.after(320, self._refresh_pet_ui)
+    def _pet_cmd(self, cmds: List[int], toast: str, pet: Optional[str] = None) -> None:
+        target = pet or self.control_pet
+        if target != self.control_pet:
+            self._select_pet(target)
+        if target == "qianxiao":
+            ok = pb.control_qianxiao(*cmds)
         else:
-            self._set_status("⚠️ 无法向桌宠发送指令，请先启动内置桌宠。")
+            ok = pb.send_pet_commands(cmds, auto_start=True)
+        name = PET_NAMES[target]
+        self._set_status(f"{name} · {toast}" if ok else f"{name}未响应，请检查运行状态。")
+        self.after(320, self._refresh_pet_ui)
 
     def _apply_theme_combo(self, combo: Dict[str, object]) -> None:
         # 1. 切换对应的鼠标样式
@@ -1709,6 +1798,7 @@ class CursorSwitcherApp(tk.Tk):
         if not self._apply_theme(target_theme):
             return
         # 2. 同步切换桌面宠物为 Bongo 桌台 + 对应服装 + 对应桌台皮肤
+        self._select_pet(str(combo.get("pet", "qingxue")))
         cmds = [int(combo["outfit_cmd"]), int(combo["skin_cmd"])]
         if combo.get("pet") == "qianxiao":
             ok = pb.control_qianxiao(pb.IDM_VIEW_BONGO_DESK, *cmds)

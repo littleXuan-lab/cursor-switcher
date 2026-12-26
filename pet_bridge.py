@@ -22,7 +22,11 @@ PET_SCRIPT = PET_DIR / "desktop_pet.pyw"
 PET_CONFIG = PET_DIR / "config.json"
 QIANXIAO_DIR = PET_DIR.parent / "qianxiao_pet"
 QIANXIAO_SCRIPT = QIANXIAO_DIR / "qianxiao_desktop_pet.pyw"
-QIANXIAO_OUTFITS = (("粉绒大衣", 2041), ("圣诞雪晶", 2042), ("莓果女仆", 2043))
+QIANXIAO_OUTFITS = [
+    ("pink_coat", "粉绒大衣", 2041, "#be185d"),
+    ("xmas_snow", "圣诞雪晶", 2042, "#be123c"),
+    ("berry_maid", "莓果女仆", 2043, "#9333ea"),
+]
 QIANXIAO_SAKURA = 2031
 
 WND_CLASS = "CursorSwitcherDesktopPetWndClass"
@@ -99,6 +103,10 @@ DESK_SKINS: List[Tuple[str, str, int, str]] = [
     ("cafe", "☕ 冬日暖咖", IDM_SKIN_CAFE, "#b45309"),
 ]
 
+# The same skin has different Win32 command IDs in the two pets.
+QIANXIAO_SKIN_IDS = {"ice": 2032, "midnight": 2033, "sakura": QIANXIAO_SAKURA, "matcha": 2034, "cafe": 2035}
+QIANXIAO_SKINS = [(key, label, QIANXIAO_SKIN_IDS[key], color) for key, label, _, color in DESK_SKINS]
+
 SCALES: List[Tuple[float, str, int]] = [
     (0.75, "75%", IDM_SCALE_075),
     (1.00, "100%", IDM_SCALE_100),
@@ -139,7 +147,7 @@ THEME_COMBOS: List[Dict[str, object]] = [
         "accent": "#ec4899",
         "cursor_id": "builtin_02_qianxiao",
         "pet": "qianxiao",
-        "outfit_cmd": QIANXIAO_OUTFITS[0][1],
+        "outfit_cmd": QIANXIAO_OUTFITS[0][2],
         "skin_cmd": QIANXIAO_SAKURA,
     },
     {
@@ -279,12 +287,14 @@ def _resolve_pythonw() -> str:
     return found or sys.executable
 
 
-def read_pet_config() -> Dict[str, object]:
+def read_pet_config(pet: str = "qingxue") -> Dict[str, object]:
+    qianxiao = pet == "qianxiao"
+    path = QIANXIAO_DIR / "config.json" if qianxiao else PET_CONFIG
     defaults: Dict[str, object] = {
         "scale": 1.0,
         "pet_view": "bongo_desk",
-        "desk_skin": "sakura",
-        "outfit_id": "cyber",
+        "desk_skin": "sakura" if qianxiao else "ice",
+        "outfit_id": "pink_coat" if qianxiao else "chuxue",
         "auto_patrol": True,
         "eye_tracking": True,
         "always_on_top": True,
@@ -294,9 +304,9 @@ def read_pet_config() -> Dict[str, object]:
         "show_keydeck": True,
         "move_mode": "free",
     }
-    if PET_CONFIG.is_file():
+    if path.is_file():
         try:
-            data = json.loads(PET_CONFIG.read_text(encoding="utf-8-sig"))
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
             if isinstance(data, dict):
                 defaults.update(data)
         except Exception:
