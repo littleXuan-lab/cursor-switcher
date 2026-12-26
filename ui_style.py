@@ -1,19 +1,24 @@
 """Shared drawing primitives for the two DeskVibe workspaces."""
 
 import tkinter as tk
+from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageTk
 
-BG = "#f4f6fa"
-INK = "#19223a"
-SUB = "#53627b"
-MUTED = "#697894"
-LINE = "#dfe5ee"
-SOFT = "#f0f3f9"
-VIOLET = "#5748e6"
-TINT = "#eeecff"
-GREEN = "#078463"
-MINT = "#e1f7ef"
+BG = "#edf3ff"
+INK = "#2a355e"
+SUB = "#475a85"
+MUTED = "#65769a"
+LINE = "#ccdafa"
+SOFT = "#eef3ff"
+VIOLET = "#4967e8"
+TINT = "#e5ebff"
+GREEN = "#067d74"
+MINT = "#d4f9ee"
+ROSE = "#ca427c"
+BLUSH = "#ffebf4"
+SKY = "#c2e8ff"
+SAKURA = "#ffe1f0"
 FONT = "Microsoft YaHei UI"
 
 
@@ -57,6 +62,123 @@ def box(canvas, x, y, r, b, fill, radius=9, edge="", stroke=1, **kw):
     )
 
 
+def sparkle(c, x, y, size, color):
+    s, d = size, size * 0.24
+    c.create_polygon(
+        x,
+        y - s,
+        x + d,
+        y - d,
+        x + s,
+        y,
+        x + d,
+        y + d,
+        x,
+        y + s,
+        x - d,
+        y + d,
+        x - s,
+        y,
+        x - d,
+        y - d,
+        fill=color,
+    )
+
+
+def pill(c, x, y, width, height, fill, edge=""):
+    """Rounded action chips. Cache the antialiased gradients by rendered size."""
+    w, h = round(width), round(height)
+    if fill not in (VIOLET, ROSE) or min(w, h) < 6:
+        return box(c, x, y, x + width, y + height, fill, 22, edge)
+    # A canvas owns only its current button textures, including during resizing.
+    if not hasattr(c, "_pills"):
+        c._pills = {}
+    key = w, h, fill, edge
+    if key not in c._pills:
+        start, end = ("#476ff0", "#7054df") if fill == VIOLET else ("#e34e89", "#b44096")
+        gradient = Image.linear_gradient("L").rotate(90).resize((w, h))
+        im = Image.composite(Image.new("RGB", (w, h), end), Image.new("RGB", (w, h), start), gradient)
+        mask = Image.new("L", (w * 3, h * 3))
+        ImageDraw.Draw(mask).rounded_rectangle((1, 1, w * 3 - 2, h * 3 - 2), radius=h * 1.5, fill=255)
+        im.putalpha(mask.resize((w, h), Image.Resampling.LANCZOS))
+        if edge:
+            ImageDraw.Draw(im).rounded_rectangle((0, 0, w - 1, h - 1), radius=h / 2, outline=edge)
+        c._pills[key] = ImageTk.PhotoImage(im, master=c)
+    return c.create_image(x, y, image=c._pills[key], anchor="nw")
+
+
+def heading(c, x, y, text, size=16, accent=VIOLET, glyph=None):
+    if glyph:
+        c.create_image(x + 9, y, image=icon(c, glyph, accent, 19))
+        return label(c, x + 25, y, text, size, INK, True)
+    sparkle(c, x + 7, y, 8, accent)
+    sparkle(c, x + 13, y - 6, 3, "#ff88ba")
+    label(c, x + 22, y, text, size, INK, True)
+
+
+def character_art(widget):
+    """Keep one set of display-sized crops per window. Never decode art on a tab switch."""
+    root = widget.winfo_toplevel()
+    if hasattr(root, "_dv_art"):
+        return root._dv_art
+    photos = {}
+    try:
+        with Image.open(Path(__file__).parent / "assets" / "skyline.png") as src:
+            header = src.resize((516, 172), Image.Resampling.LANCZOS).convert("RGBA")
+            # Blend the edges into the two solid navigation backgrounds.
+            alpha = Image.new("L", (516, 1))
+            alpha.putdata([min(255, 3 * min(x, 515 - x)) for x in range(516)])
+            header.putalpha(alpha.resize(header.size))
+            photos["header"] = ImageTk.PhotoImage(header, master=root)
+            for name, bounds in (("qingxue", (560, 38, 1100, 648)), ("qianxiao", (1110, 38, 1650, 648))):
+                for width, height in ((84, 95), (112, 126)):
+                    image = src.resize((width, height), Image.Resampling.LANCZOS, box=bounds).convert("RGBA")
+                    mask = Image.new("L", image.size)
+                    ImageDraw.Draw(mask).rounded_rectangle((0, 0, width - 1, height - 1), radius=13, fill=255)
+                    image.putalpha(mask)
+                    photos[name, width] = ImageTk.PhotoImage(image, master=root)
+    except OSError:
+        # Controls remain available even in a source-only installation.
+        pass
+    root._dv_art = photos
+    return photos
+
+
+class SkyHeader(tk.Canvas):
+    def __init__(self, parent):
+        super().__init__(parent, bg=SKY, height=126, bd=0, highlightthickness=0)
+        self.banner = character_art(self).get("header")
+        self.bind("<Configure>", self._draw)
+
+    def _draw(self, event):
+        w, cx = event.width, event.width // 2
+        self.delete("all")
+        self.create_rectangle(cx, 0, w, 126, fill=SAKURA, outline="")
+        if self.banner:
+            self.create_image(cx, 64, image=self.banner)
+        # Small comet trails bridge the illustration and the navigation.
+        for x, y in ((cx - 260, 44), (cx + 210, 81)):
+            if 301 < x < w - 302:
+                self.create_polygon(x, y - 1, min(x + 96, w - 290), y - 36, x, y + 1, fill="white")
+                sparkle(self, x, y, 7, "white")
+        for direction in (1, -1):
+            for dx, y, r in ((315, 29, 8), (292, 46, 4), (348, 96, 5), (260, 95, 9), (230, 21, 4)):
+                x = cx + direction * dx
+                if 298 < x < w - 298:
+                    sparkle(self, x, y, r, "white")
+        self.create_image(48, 40, image=icon(self, "logo", size=48))
+        x = 79
+        for part, color in (("Desk", "#385acd"), ("Vibe", ROSE)):
+            opts = dict(anchor="w", font=("Segoe UI Black", -36, "italic"), text=part)
+            for dx, dy in ((2, 2), (-2, -2), (-2, 2), (2, -2)):
+                self.create_text(x + dx, 36 + dy, fill="white", **opts)
+            word = self.create_text(x, 36, fill=color, **opts)
+            x = self.bbox(word)[2] - 1
+        sparkle(self, x + 12, 24, 10, "white")
+        sparkle(self, x + 22, 39, 5, "#ff7fac")
+        self.create_line(0, 125, w, 125, fill="white", width=2)
+
+
 def icon(widget, name, color=VIOLET, size=18):
     """Cache the supersampled line art per Tk interpreter."""
     root = widget.winfo_toplevel()
@@ -79,11 +201,13 @@ def icon(widget, name, color=VIOLET, size=18):
         d.ellipse(((x - rad) * 4, (y - rad) * 4, (x + rad) * 4, (y + rad) * 4), fill=color)
 
     if name == "logo":
-        d.rounded_rectangle((0, 0, 95, 95), radius=25, fill=VIOLET)
+        d.rounded_rectangle((0, 0, 95, 95), radius=30, fill="white")
+        d.rounded_rectangle((5, 5, 90, 90), radius=26, fill=VIOLET)
+        d.polygon([(11, 52), (82, 14), (74, 43), (19, 76)], fill="#619bff")
         d.polygon([(20, 17), (75, 39), (51, 48), (41, 72)], fill="white")
         d.line((44, 42, 74, 74), fill="white", width=10)
         d.polygon(
-            [(71, 10), (74, 19), (83, 22), (74, 25), (71, 34), (68, 25), (59, 22), (68, 19)], fill="#92f5df"
+            [(71, 10), (74, 19), (83, 22), (74, 25), (71, 34), (68, 25), (59, 22), (68, 19)], fill="#ffb3d4"
         )
     elif name == "cursor":
         path((4, 3), (21, 10), (13, 13), (10, 21), (4, 3))
@@ -93,6 +217,39 @@ def icon(widget, name, color=VIOLET, size=18):
             dot(x, y, 2.45)
         d.rounded_rectangle((23, 53, 73, 84), radius=15, fill=color)
         dot(12, 15, 4.2)
+    elif name == "outfit":
+        path(
+            (8, 3),
+            (3, 6),
+            (1, 11),
+            (5, 13),
+            (7, 10),
+            (7, 21),
+            (17, 21),
+            (17, 10),
+            (19, 13),
+            (23, 11),
+            (21, 6),
+            (16, 3),
+            (8, 3),
+        )
+        d.arc((32, 0, 64, 27), 0, 180, fill=color, width=7)
+    elif name == "desk":
+        d.rounded_rectangle((7, 11, 89, 66), radius=10, outline=color, width=8)
+        path((12, 17), (12, 21))
+        path((7, 21), (17, 21))
+    elif name == "scale":
+        path((4, 10), (4, 4), (10, 4))
+        path((14, 20), (20, 20), (20, 14))
+        path((4, 4), (20, 20))
+    elif name == "settings":
+        for y, x in ((7, 8), (17, 16)):
+            path((3, y), (21, y))
+            dot(x, y, 3.6)
+    elif name == "heart":
+        d.ellipse((6, 13, 50, 57), fill=color)
+        d.ellipse((46, 13, 90, 57), fill=color)
+        d.polygon([(9, 47), (48, 84), (87, 47), (48, 35)], fill=color)
     elif name == "restore":
         d.arc((12, 13, 83, 83), start=196, end=520, fill=color, width=8)
         path((3, 4), (3, 10), (9, 10))
@@ -183,7 +340,7 @@ class Action(tk.Canvas):
             takefocus=self._can_focus,
         )
         self.command, self.text, self.glyph = command, text, glyph
-        self.fill, self.ink, self.weight, self.size, self.edge = fill, ink, weight, size, edge
+        self.fill, self.ink, self.weight, self.size, self.edge = (fill, ink, weight, size, edge)
         self.nav = nav
         self.selected = self.hover = self.disabled = self.dot = False
         self.bind("<Configure>", self.paint)
@@ -227,27 +384,38 @@ class Action(tk.Canvas):
         hover = self.hover and not self.disabled
         fill = self.fill
         if hover:
-            fill = "#4737cd" if fill == VIOLET else "#e6e9fa"
+            fill = {VIOLET: "#3652cf", ROSE: "#ad3166"}.get(fill, "#e2eaff")
         ink = "#9ba6ba" if self.disabled else self.ink
         edge = VIOLET if self.focus_get() is self and not self.nav else self.edge
-        box(self, 1, 1, w - 1, h - 1, fill, 9, edge)
-        if self.nav and self.selected:
-            self.create_rectangle(13, h - 3, w - 13, h, fill=VIOLET, outline="")
+        if self.nav:
+            fill = VIOLET if self.selected else "white" if hover else "#e6f5ff"
+            ink = "white" if self.selected else INK
+            edge = "white" if self.focus_get() is not self else INK
+        if self.nav and self.selected and self.hover:
+            fill = "#3652cf"
+        if self.nav or self.fill in (VIOLET, ROSE):
+            pill(self, 1, 1, w - 2, h - 2, fill, edge)
+        else:
+            box(self, 1, 1, w - 1, h - 1, fill, 18, edge)
         t = label(self, w / 2, h / 2, self.text, self.size, ink, self.weight, "center")
         left, _, _, _ = self.bbox(t)
         if self.glyph:
             self.move(t, 12, 0)
             self.create_image(left - 4 if self.text else w / 2, h / 2, image=icon(self, self.glyph, ink, 18))
         if self.dot:
-            self.create_image(w - 9, h / 2, image=icon(self, "dot", GREEN, 13))
+            self.create_image(
+                w - 13, h / 2, image=icon(self, "dot", "#7fffe5" if self.selected else GREEN, 14)
+            )
 
 
 class ThemeCard(tk.Canvas):
-    def __init__(self, parent, theme, previews, select, apply, patrol=None):
+    def __init__(
+        self, parent, theme, previews, select, apply, patrol=None, character=None, compact_previews=None
+    ):
         super().__init__(
             parent,
             bg=BG,
-            height=188,
+            height=174,
             width=1,
             bd=0,
             highlightthickness=0,
@@ -255,6 +423,11 @@ class ThemeCard(tk.Canvas):
             takefocus=lambda _: int(self.winfo_viewable() and self.winfo_toplevel().current_view == "cursor"),
         )
         self.theme, self.previews = theme, previews
+        self.narrow_previews = None
+        self.compact_previews = compact_previews
+        self.character = character
+        self.portrait = character_art(self).get((character, 84)) if character else None
+        self.accent = ROSE if character == "qianxiao" else VIOLET
         self.select, self.apply, self.patrol = select, apply, patrol
         self.active = self.selected = self.hover = self.focused = False
         self.targets = []
@@ -300,7 +473,7 @@ class ThemeCard(tk.Canvas):
                 self.itemconfigure("edge", outline=self._edge(), width=2 if self.selected else 1)
 
     def _edge(self):
-        return VIOLET if self.selected or self.focused else "#aea5f4" if self.hover else LINE
+        return self.accent if self.selected or self.focused else "#98abfc" if self.hover else LINE
 
     def paint(self, event=None):
         w, h = self.winfo_width(), self.winfo_height()
@@ -310,20 +483,28 @@ class ThemeCard(tk.Canvas):
         self.targets.clear()
         t = self.theme
         edge = self._edge()
-        box(self, 2, 3, w - 2, h - 1, "#e7ebf3", 15)
-        box(self, 2, 2, w - 2, h - 3, "white", 15, edge, 2 if self.selected else 1, tags="edge")
-        y = h - 80
-        box(self, 13, 13, w - 13, y, t.preview_bg, 10)
-        # Dot grid leaves the cursor silhouettes unobstructed.
-        bg = self.winfo_rgb(t.preview_bg)
+        box(self, 2, 4, w - 2, h - 1, "#d4dffa", 19)
+        box(self, 2, 2, w - 2, h - 5, "white", 19, edge, 2 if self.selected else 1, tags="edge")
+        y = h - 66
+        stage = {"qingxue": "#dff3ff", "qianxiao": "#ffe5f2"}.get(self.character, t.preview_bg)
+        box(self, 13, 13, w - 13, y, stage, 14)
+        bg = self.winfo_rgb(stage)
         dark = sum(bg) < 90000
-        tint = "#" + "".join(f"{round(c / 257 * 0.89 + (255 if dark else 90) * 0.11):02x}" for c in bg)
-        for x in range(25, w - 18, 16):
-            for j in range(25, y - 5, 16):
-                self.create_oval(x - 1, j - 1, x + 1, j + 1, fill=tint, outline="")
-        spacing = min(67, (w - 42) / 5)
-        for i, photo in enumerate(self.previews):
-            x = w / 2 + (i - 2) * spacing
+        tint = "#" + "".join(f"{round(c / 257 * 0.8 + (255 if dark else 100) * 0.2):02x}" for c in bg)
+        left = 101 if self.portrait else 13
+        if self.portrait:
+            self.create_image(13, 13, anchor="nw", image=self.portrait)
+        for dx, dy, r in ((16, 22, 7), (26, 14, 3), (48, 76, 4), (75, 15, 3)):
+            sparkle(self, left + dx, 13 + dy, r, tint)
+            sparkle(self, w - 13 - dx, y - dy, r, tint)
+        spacing = min(70, (w - left - 23) / 5)
+        previews = self.previews
+        if self.compact_previews and spacing < 45:
+            if self.narrow_previews is None:
+                self.narrow_previews = self.compact_previews()
+            previews = self.narrow_previews
+        for i, photo in enumerate(previews):
+            x = (w - 13 + left) / 2 + (i - 2) * spacing
             if photo:
                 self.create_image(x, (y + 13) / 2, image=photo)
             else:
@@ -336,13 +517,13 @@ class ThemeCard(tk.Canvas):
 
         def action(title, width, callback, fill, ink):
             nonlocal x
-            box(self, x - width, y + 19, x, y + 57, fill, 9)
-            label(self, x - width / 2, y + 38, title, 14, ink, True, "center")
-            self.targets.append((x - width, y + 19, x, y + 57, callback))
+            pill(self, x - width, y + 12, width, 38, fill)
+            label(self, x - width / 2, y + 31, title, 14, ink, True, "center")
+            self.targets.append((x - width, y + 12, x, y + 50, callback))
             x -= width + 6
 
         if self.patrol:
-            action("联动巡逻", 80, self.patrol, TINT, VIOLET)
+            action("联动巡逻", 80, self.patrol, self.accent, "white")
         else:
             action(
                 "已应用" if self.active else "应用",
@@ -355,18 +536,23 @@ class ThemeCard(tk.Canvas):
         label(
             self,
             19,
-            y + 25,
+            y + 20,
             title,
             15 if self.patrol and w < 355 else 17,
             INK,
             True,
             limit=x - 25 - (70 if self.patrol else 0),
         )
-        category = {"builtin": "内置原创", "custom": "本地导入", "opensource": "开源精选", "system": "系统自带"}
+        category = {
+            "builtin": "内置原创",
+            "custom": "本地导入",
+            "opensource": "开源精选",
+            "system": "系统自带",
+        }
         motion = "动态" if any(p.lower().endswith(".ani") for p in t.cursors.values()) else "静态"
-        label(self, 19, y + 51, category.get(t.category, "主题") + "  ·  " + motion, 13, MUTED)
+        label(self, 19, y + 43, category.get(t.category, "主题") + "  ·  " + motion, 13, MUTED)
         if self.patrol:
             # The linked theme also has a separate, cursor-only action.
-            box(self, x - 66, y + 19, x, y + 57, SOFT, 9)
-            label(self, x - 33, y + 38, "仅光标", 13, SUB, True, "center")
-            self.targets.append((x - 66, y + 19, x, y + 57, self.apply))
+            box(self, x - 66, y + 12, x, y + 50, SOFT, 16)
+            label(self, x - 33, y + 31, "仅光标", 13, SUB, True, "center")
+            self.targets.append((x - 66, y + 12, x, y + 50, self.apply))

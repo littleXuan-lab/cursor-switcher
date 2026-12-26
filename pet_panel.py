@@ -4,13 +4,31 @@ import tkinter as tk
 
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
-from ui_style import BG, FONT, INK, LINE, MUTED, SUB, VIOLET, box, icon, label
+from ui_style import (
+    BG,
+    BLUSH,
+    FONT,
+    INK,
+    LINE,
+    MUTED,
+    ROSE,
+    SOFT,
+    SUB,
+    VIOLET,
+    box,
+    character_art,
+    heading,
+    icon,
+    label,
+    pill,
+    sparkle,
+)
 
 
 class PanelButton:
     """A focusable action on the pet panel. Geometry is set by each layout pass."""
 
-    def __init__(self, text, command=None, bg="#eef2f8", fg="#0f172a", bold=False):
+    def __init__(self, text, command=None, bg=SOFT, fg=INK, bold=False):
         self.command = command
         self.options = {
             "text": text,
@@ -36,7 +54,7 @@ class PetPanel(tk.Canvas):
 
     def __init__(self, parent, app):
         super().__init__(
-            parent, bg="#f4f6fb", bd=0, highlightthickness=0, takefocus=lambda _: int(app.current_view == "pet")
+            parent, bg=BG, bd=0, highlightthickness=0, takefocus=lambda _: int(app.current_view == "pet")
         )
         self.app = app
         self.bounds = {}
@@ -48,8 +66,9 @@ class PetPanel(tk.Canvas):
             self.emoji = ImageFont.truetype("seguiemj.ttf", 16)
         except OSError:
             self.emoji = None
-        self.qingxue = self._portrait(app.pet_assets["qingxue"], 106)
-        self.qianxiao = self._portrait(app.pet_assets["qianxiao"], 96)
+        art = character_art(self)
+        self.qingxue = art.get(("qingxue", 112)) or self._portrait(app.pet_assets["qingxue"], 106)
+        self.qianxiao = art.get(("qianxiao", 112)) or self._portrait(app.pet_assets["qianxiao"], 96)
         self.bind("<Configure>", self.invalidate)
         self.bind("<Motion>", self._motion)
         self.bind("<Leave>", self._leave)
@@ -185,20 +204,28 @@ class PetPanel(tk.Canvas):
         text = opt["text"]
         fg = "#939fb3" if disabled else opt["fg"]
         fill = BG if disabled else opt["bg"]
+        accent = ROSE if self.pink else VIOLET
+        if fill == VIOLET:
+            fill = accent
+        elif self.pink and fill == SOFT:
+            fill = "#fff2f8"
         center = y + height / 2
         if button in self.app._toggle_btns.values():
             on = opt["checked"]
-            box(self, x, y, x + width, y + height, BG, 9)
+            box(self, x, y, x + width, y + height, BLUSH if self.pink else BG, 13)
             label(self, x + 12, center, text, 14, SUB)
             right = x + width - 12
-            switch = icon(self, "on" if on else "off", VIOLET if on else "#bdc7da", 34)
+            switch = icon(self, "on" if on else "off", accent if on else "#bdc7da", 34)
             self.create_image(right - 17, center, image=switch)
             return
         if not button.command:
             box(self, x, y, x + width, y + height, fill, 13)
             label(self, x + width / 2, center, text, 13, fg, anchor="center")
             return
-        box(self, x, y, x + width, y + height, fill, 9)
+        if fill in (VIOLET, ROSE):
+            pill(self, x, y, width, height, fill)
+        else:
+            box(self, x, y, x + width, y + height, fill, 18)
         self._text(
             x + width / 2, center, text, fg, (FONT, 8 if width < 94 else 9, *opt["font"][2:]), width=width - 4
         )
@@ -214,6 +241,9 @@ class PetPanel(tk.Canvas):
         w, h = self.winfo_width(), self.winfo_height()
         if w < 2 or h < 2:
             return
+        if getattr(self, "_last_size", None) != (w, h):
+            self._pills = {}
+            self._last_size = (w, h)
         self.delete("all")
         self.bounds.clear()
         self._left(h)
@@ -248,8 +278,10 @@ class PetPanel(tk.Canvas):
             ("qianxiao", self.qianxiao, a.qianxiao_status, a.qianxiao_start, a.qianxiao_stop),
         ]
         for i, (key, portrait, status, start, stop) in enumerate(cards):
-            top = 22 + i * (card_h + 14)
+            self.pink = key == "qianxiao"
+            top = 16 + i * (card_h + 14)
             selected = a.control_pet == key
+            box(self, outer, top + 3, end, top + card_h + 3, "#d4dffa", 19)
             box(
                 self,
                 outer,
@@ -258,19 +290,16 @@ class PetPanel(tk.Canvas):
                 top + card_h,
                 "white",
                 16,
-                VIOLET if selected else LINE,
+                (ROSE if i else VIOLET) if selected else LINE,
                 2 if selected else 1,
             )
             self.bounds[a.pet_cards[key]] = (outer, top, end, top + card_h)
-            tint = "#fff0f5" if i else "#e9f4ff"
-            spot = "#f7c7dd" if i else "#c2defb"
-            box(self, 40, top + 16, 151, top + card_h - 16, tint, 12)
-            for off, dy, size in ((52, 24, 4), (136, 36, 3), (63, card_h - 28, 3), (134, card_h - 31, 5)):
-                self.create_oval(
-                    off - size, top + dy - size, off + size, top + dy + size, fill=spot, outline=""
-                )
+            mid = top + card_h / 2
+            box(self, 34, mid - 66, 152, mid + 66, "#ffb7d9" if i else "#94ceff", 15)
             if portrait:
-                self.create_image(95, top + card_h / 2, image=portrait)
+                self.create_image(93, mid, image=portrait)
+            sparkle(self, 44, mid - 53, 10, "white")
+            sparkle(self, 142, mid + 53, 7, "white")
             label(self, 168, top + 34, a.pet_cards[key].cget("text"), 20, INK, True)
             self._button(status, 238, top + 21, 66, 26)
             self._button(start, 318, top + 16, 94, 36)
@@ -284,7 +313,7 @@ class PetPanel(tk.Canvas):
                 label(self, 168, top + card_h / 2, "7 套服装    ·    5 款桌台    ·    键鼠同步", 14, SUB)
                 self._row(a._pet_view_btns.values(), 168, row_y, 311, 36, 2, 6)
 
-        combos = 22 + 2 * (card_h + 14)
+        combos = 16 + 2 * (card_h + 14)
         box(self, outer, combos, end, h - 22, "white", 16, LINE)
         self.create_image(53, combos + 29, image=icon(self, "link", VIOLET, 20))
         label(self, 72, combos + 29, "联动套装", 18, INK, True)
@@ -298,7 +327,7 @@ class PetPanel(tk.Canvas):
             middle = (y + bottom) / 2
             accent = combo["accent"]
             self.bounds[button] = (x, y, x + 216, bottom)
-            box(self, x, y, x + 216, bottom, BG, 10)
+            box(self, x, y, x + 216, bottom, BLUSH if combo.get("pet") == "qianxiao" else BG, 14)
             glyph, title = combo["name"].split(" ", 1)
             header_y = middle - 11 if step >= 54 else middle
             if self.emoji:
@@ -310,30 +339,32 @@ class PetPanel(tk.Canvas):
 
     def _right(self, w, h):
         a = self.app
+        self.pink = a.control_pet == "qianxiao"
+        accent = ROSE if self.pink else VIOLET
         x = 536
         width = w - x - 46
-        box(self, 512, 22, w - 24, h - 22, "white", 16, LINE)
+        box(self, 512, 16, w - 24, h - 18, "white", 16, LINE)
         label(self, x, 60, "角色控制", 21, INK, True)
-        label(self, x + 102, 61, "当前 · " + a.pet_cards[a.control_pet].cget("text"), 14, VIOLET)
+        label(self, x + 102, 61, "当前 · " + a.pet_cards[a.control_pet].cget("text"), 14, accent)
         for i, button in enumerate(a.pet_selectors.values()):
             button.place(x=w - 236 + i * 96, y=41, width=92, height=38)
         self.create_line(x, 97, w - 46, 97, fill=LINE)
 
         groups = [
-            ("角色服装", a._outfit_btns, min(4, len(a._outfit_btns))),
-            ("桌台皮肤", a._skin_btns, 5),
-            ("显示大小", a._pet_scale_btns, 4),
-            ("快捷互动", a._action_btns, 5),
-            ("行为与显示", a._toggle_btns, 3),
+            ("角色服装", "outfit", a._outfit_btns, min(4, len(a._outfit_btns))),
+            ("桌台皮肤", "desk", a._skin_btns, 5),
+            ("显示大小", "scale", a._pet_scale_btns, 4),
+            ("快捷互动", "heart", a._action_btns, 5),
+            ("行为与显示", "settings", a._toggle_btns, 3),
         ]
         y = 104
-        nrows = sum((len(group) + cols - 1) // cols for _, group, cols in groups)
+        nrows = sum((len(group) + cols - 1) // cols for _, _, group, cols in groups)
         free = h - 104 - 92
-        heading = min(45, int((free - 34 * nrows - 12) / 5))
-        row_h = min(48, (free - heading * 5 - 6 * (nrows - 5)) / nrows)
-        for title, buttons, cols in groups:
-            label(self, x, y + heading * 0.53, title, 16, INK, True)
-            y += heading
+        heading_h = min(45, int((free - 34 * nrows - 12) / 5))
+        row_h = min(48, (free - heading_h * 5 - 6 * (nrows - 5)) / nrows)
+        for title, glyph, buttons, cols in groups:
+            heading(self, x, y + heading_h * 0.53, title, 16, accent, glyph)
+            y += heading_h
             self._row(buttons.values(), x, y, width, row_h, cols, 7)
             rows = (len(buttons) + cols - 1) // cols
             y += rows * row_h + (rows - 1) * 7

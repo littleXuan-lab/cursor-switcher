@@ -42,6 +42,27 @@ class WindowStartupTest(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.025)
 
+    def test_character_art_and_compact_controls(self):
+        ui = self.ui
+        self.settle()
+        card = ui._card_widgets["builtin_02_qianxiao"]
+        self.assertIs(card.portrait, ui._dv_art["qianxiao", 84])
+        self.assertIsNotNone(ui._dv_art["header"])
+        ui.geometry("1100x740+5000+5000")
+        self.settle()
+        self.assertIsNotNone(card.narrow_previews)
+        with patch("ui_style.Image.open", side_effect=AssertionError("art decoded again")):
+            ui._switch_view("pet")
+            for key, accent in (("qingxue", app.PRIMARY), ("qianxiao", app.ROSE)):
+                ui._select_pet(key)
+                self.settle()
+                self.assertIs(getattr(ui.panel, key), ui._dv_art[key, 112])
+                self.assertEqual(ui.pet_selectors[key].fill, accent)
+                for button in ui._toggle_btns.values():
+                    self.assertLess(ui.panel.bounds[button][3], ui.panel.bounds[ui.folder_button][1])
+            ui._switch_view("cursor")
+            self.settle()
+
     def test_search_preview_and_shortcuts(self):
         ui = self.ui
         self.settle()
