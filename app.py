@@ -241,7 +241,8 @@ class CursorSwitcherApp(tk.Tk):
 
         self._tab_btns: Dict[str, tk.Button] = {}
         for cat_key, cat_label in (
-            ("all", "全部主题"),
+            ("all", "全部"),
+            ("opensource", "开源精选"),
             ("builtin", "内置原创"),
             ("system", "系统自带"),
             ("custom", "本地导入"),
@@ -252,12 +253,12 @@ class CursorSwitcherApp(tk.Tk):
                 font=(FONT_FAMILY, 9),
                 relief="flat",
                 bd=0,
-                padx=12,
+                padx=11,
                 pady=5,
                 cursor="hand2",
                 command=lambda k=cat_key: self._set_category(k),
             )
-            b.pack(side="left", padx=(0, 8))
+            b.pack(side="left", padx=(0, 6))
             self._tab_btns[cat_key] = b
 
         # 可滚动卡片容器
@@ -351,14 +352,14 @@ class CursorSwitcherApp(tk.Tk):
         self.insp_desc = tk.Label(
             pad,
             text="",
-            font=(FONT_FAMILY, 9),
+            font=(FONT_FAMILY, 8),
             fg=TEXT_MUTED,
             bg=BG_SURFACE,
-            wraplength=310,
+            wraplength=360,
             justify="left",
             anchor="w",
         )
-        self.insp_desc.pack(fill="x", pady=(6, 12))
+        self.insp_desc.pack(fill="x", pady=(4, 10))
 
         # 主 CTA：一键应用
         self.insp_apply_btn = tk.Button(
@@ -371,11 +372,11 @@ class CursorSwitcherApp(tk.Tk):
             activeforeground="#ffffff",
             relief="flat",
             bd=0,
-            pady=9,
+            pady=8,
             cursor="hand2",
             command=self._apply_selected_theme,
         )
-        self.insp_apply_btn.pack(fill="x", pady=(0, 14))
+        self.insp_apply_btn.pack(fill="x", pady=(0, 10))
 
         # 15 种光标完整预览网格（5列 x 3行，高DPI下完整呈现无遮挡）
         tk.Label(
@@ -440,7 +441,7 @@ class CursorSwitcherApp(tk.Tk):
             font=(FONT_FAMILY, 9, "bold"),
             fg=TEXT_SECONDARY,
             bg=BG_SURFACE,
-        ).pack(anchor="w", pady=(14, 6))
+        ).pack(anchor="w", pady=(10, 5))
 
         test_row = tk.Frame(pad, bg=BG_SURFACE)
         test_row.pack(fill="x")
@@ -506,10 +507,11 @@ class CursorSwitcherApp(tk.Tk):
 
     def _reload_themes(self, select_first: bool = False, select_id: Optional[str] = None) -> None:
         disk_themes = ce.load_themes_from_dir(THEMES_DIR)
+        opensource = [t for t in disk_themes if t.category == "opensource"]
         builtin = [t for t in disk_themes if t.category == "builtin"]
         custom = [t for t in disk_themes if t.category == "custom"]
         system = ce.get_system_themes()
-        self.themes = builtin + custom + system
+        self.themes = opensource + builtin + custom + system
         self._detect_active_theme()
         self._update_tab_counts()
         self._render_cards()
@@ -565,12 +567,14 @@ class CursorSwitcherApp(tk.Tk):
     def _update_tab_counts(self) -> None:
         counts = {
             "all": len(self.themes),
+            "opensource": sum(1 for t in self.themes if t.category == "opensource"),
             "builtin": sum(1 for t in self.themes if t.category == "builtin"),
             "system": sum(1 for t in self.themes if t.category == "system"),
             "custom": sum(1 for t in self.themes if t.category == "custom"),
         }
         labels = {
-            "all": "全部主题",
+            "all": "全部",
+            "opensource": "开源精选",
             "builtin": "内置原创",
             "system": "系统自带",
             "custom": "本地导入",
@@ -630,7 +634,12 @@ class CursorSwitcherApp(tk.Tk):
             empty.grid(row=0, column=0, columnspan=cols, sticky="ew")
             return
 
-        cat_zh = {"builtin": "内置原创", "system": "系统自带", "custom": "本地导入"}
+        cat_zh = {
+            "opensource": "开源精选",
+            "builtin": "内置原创",
+            "system": "系统自带",
+            "custom": "本地导入",
+        }
 
         for idx, theme in enumerate(self.filtered_themes):
             r, c = divmod(idx, cols)
@@ -755,10 +764,19 @@ class CursorSwitcherApp(tk.Tk):
         self.selected_theme = theme
         self._refresh_card_highlights()
 
-        cat_zh = {"builtin": "内置原创", "system": "系统自带", "custom": "本地导入"}
+        cat_zh = {
+            "opensource": "开源精选",
+            "builtin": "内置原创",
+            "system": "系统自带",
+            "custom": "本地导入",
+        }
         self.insp_title.configure(text=theme.name)
         self.insp_tag.configure(text=cat_zh.get(theme.category, "主题"))
-        self.insp_desc.configure(text=theme.description or "")
+        desc_text = theme.description or ""
+        if theme.source_repo:
+            repo_short = theme.source_repo.replace("https://github.com/", "")
+            desc_text = f"{desc_text}\n来源：{repo_short}"
+        self.insp_desc.configure(text=desc_text)
         self.insp_apply_btn.configure(bg=theme.accent)
 
         # 用主题自己的预览底色呈现 15 种光标（深色主题如黑金/赛博霓虹更清晰）

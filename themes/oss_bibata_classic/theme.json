@@ -1,0 +1,27 @@
+{
+  "id": "oss_bibata_classic",
+  "name": "Bibata 经典黑",
+  "description": "Bibata Modern Classic · Material 圆润黑底白边（GPL-3.0）",
+  "category": "opensource",
+  "accent": "#1e293b",
+  "preview_bg": "#f1f5f9",
+  "source_repo": "https://github.com/ful1e5/Bibata_Cursor",
+  "license": "GPL-3.0",
+  "cursors": {
+    "Arrow": "Arrow.cur",
+    "Help": "Help.cur",
+    "AppStarting": "AppStarting.ani",
+    "Wait": "Wait.ani",
+    "Crosshair": "Crosshair.cur",
+    "IBeam": "IBeam.cur",
+    "NWPen": "NWPen.cur",
+    "No": "No.cur",
+    "SizeNS": "SizeNS.cur",
+    "SizeWE": "SizeWE.cur",
+    "SizeNWSE": "SizeNWSE.cur",
+    "SizeNESW": "SizeNESW.cur",
+    "SizeAll": "SizeAll.cur",
+    "UpArrow": "UpArrow.cur",
+    "Hand": "Hand.cur"
+  }
+}

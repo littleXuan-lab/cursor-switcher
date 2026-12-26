@@ -1,0 +1,27 @@
+{
+  "id": "oss_macos_shadow",
+  "name": "macOS 阴影 4K",
+  "description": "macOS Cursors for Windows · 4K 锐利带阴影版（MIT）",
+  "category": "opensource",
+  "accent": "#0f172a",
+  "preview_bg": "#e2e8f0",
+  "source_repo": "https://github.com/antiden/macOS-cursors-for-Windows",
+  "license": "MIT",
+  "cursors": {
+    "Arrow": "Arrow.cur",
+    "Help": "Help.cur",
+    "AppStarting": "AppStarting.ani",
+    "Wait": "Wait.ani",
+    "Crosshair": "Crosshair.cur",
+    "IBeam": "IBeam.cur",
+    "NWPen": "NWPen.cur",
+    "No": "No.cur",
+    "SizeNS": "SizeNS.cur",
+    "SizeWE": "SizeWE.cur",
+    "SizeNWSE": "SizeNWSE.cur",
+    "SizeNESW": "SizeNESW.cur",
+    "SizeAll": "SizeAll.cur",
+    "UpArrow": "UpArrow.cur",
+    "Hand": "Hand.cur"
+  }
+}

@@ -112,11 +112,13 @@ class CursorTheme:
     id: str
     name: str
     description: str
-    category: str  # "builtin" | "system" | "custom"
+    category: str  # "opensource" | "builtin" | "system" | "custom"
     accent: str = "#6366f1"
     preview_bg: str = "#f1f5f9"
     cursors: Dict[str, str] = field(default_factory=dict)
     folder: Optional[str] = None
+    source_repo: str = ""
+    license_name: str = ""
 
 
 def expand_win_path(path: str) -> str:
@@ -514,6 +516,8 @@ def load_themes_from_dir(themes_dir: Path) -> List[CursorTheme]:
                     preview_bg=meta.get("preview_bg", "#f1f5f9"),
                     cursors=cursors,
                     folder=str(item.resolve()),
+                    source_repo=meta.get("source_repo", ""),
+                    license_name=meta.get("license", ""),
                 )
             )
         except Exception:

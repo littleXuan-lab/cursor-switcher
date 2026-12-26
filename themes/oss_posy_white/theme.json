@@ -1,0 +1,27 @@
+{
+  "id": "oss_posy_white",
+  "name": "Posy 几何白",
+  "description": "Posy's Improved Cursors · 荷兰设计师口碑神作白色版",
+  "category": "opensource",
+  "accent": "#0284c7",
+  "preview_bg": "#1e293b",
+  "source_repo": "https://github.com/detlefs/PosysCursors",
+  "license": "Freeware / Michiel de Boer",
+  "cursors": {
+    "Arrow": "Arrow.cur",
+    "Help": "Help.cur",
+    "AppStarting": "AppStarting.ani",
+    "Wait": "Wait.ani",
+    "Crosshair": "Crosshair.cur",
+    "IBeam": "IBeam.cur",
+    "NWPen": "NWPen.cur",
+    "No": "No.cur",
+    "SizeNS": "SizeNS.cur",
+    "SizeWE": "SizeWE.cur",
+    "SizeNWSE": "SizeNWSE.cur",
+    "SizeNESW": "SizeNESW.cur",
+    "SizeAll": "SizeAll.cur",
+    "UpArrow": "UpArrow.cur",
+    "Hand": "Hand.cur"
+  }
+}

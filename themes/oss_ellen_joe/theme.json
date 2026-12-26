@@ -1,0 +1,27 @@
+{
+  "id": "oss_ellen_joe",
+  "name": "艾莲 · Ellen Joe",
+  "description": "绝区零鲨鱼妹艾莲主题光标包（社区开源合集）",
+  "category": "opensource",
+  "accent": "#e11d48",
+  "preview_bg": "#1e293b",
+  "source_repo": "https://github.com/ctrlcat0xx/cursors",
+  "license": "Community",
+  "cursors": {
+    "Arrow": "Arrow.ani",
+    "Help": "Help.ani",
+    "AppStarting": "AppStarting.ani",
+    "Wait": "Wait.ani",
+    "Crosshair": "Crosshair.ani",
+    "IBeam": "IBeam.ani",
+    "NWPen": "NWPen.ani",
+    "No": "No.ani",
+    "SizeNS": "SizeNS.ani",
+    "SizeWE": "SizeWE.ani",
+    "SizeNWSE": "SizeNWSE.ani",
+    "SizeNESW": "SizeNESW.ani",
+    "SizeAll": "SizeAll.ani",
+    "UpArrow": "UpArrow.ani",
+    "Hand": "Hand.ani"
+  }
+}

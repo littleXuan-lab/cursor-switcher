@@ -1,0 +1,27 @@
+{
+  "id": "oss_bibata_ice",
+  "name": "Bibata 冰晶白",
+  "description": "Bibata Modern Ice · Material 纯净冰白黑边（GPL-3.0）",
+  "category": "opensource",
+  "accent": "#0ea5e9",
+  "preview_bg": "#1e293b",
+  "source_repo": "https://github.com/ful1e5/Bibata_Cursor",
+  "license": "GPL-3.0",
+  "cursors": {
+    "Arrow": "Arrow.cur",
+    "Help": "Help.cur",
+    "AppStarting": "AppStarting.ani",
+    "Wait": "Wait.ani",
+    "Crosshair": "Crosshair.cur",
+    "IBeam": "IBeam.cur",
+    "NWPen": "NWPen.cur",
+    "No": "No.cur",
+    "SizeNS": "SizeNS.cur",
+    "SizeWE": "SizeWE.cur",
+    "SizeNWSE": "SizeNWSE.cur",
+    "SizeNESW": "SizeNESW.cur",
+    "SizeAll": "SizeAll.cur",
+    "UpArrow": "UpArrow.cur",
+    "Hand": "Hand.cur"
+  }
+}

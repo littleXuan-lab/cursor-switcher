@@ -1,0 +1,27 @@
+{
+  "id": "oss_bibata_amber",
+  "name": "Bibata 琥珀橙",
+  "description": "Bibata Modern Amber · 暖调琥珀橙高辨识度（GPL-3.0）",
+  "category": "opensource",
+  "accent": "#ea580c",
+  "preview_bg": "#fff7ed",
+  "source_repo": "https://github.com/ful1e5/Bibata_Cursor",
+  "license": "GPL-3.0",
+  "cursors": {
+    "Arrow": "Arrow.cur",
+    "Help": "Help.cur",
+    "AppStarting": "AppStarting.ani",
+    "Wait": "Wait.ani",
+    "Crosshair": "Crosshair.cur",
+    "IBeam": "IBeam.cur",
+    "NWPen": "NWPen.cur",
+    "No": "No.cur",
+    "SizeNS": "SizeNS.cur",
+    "SizeWE": "SizeWE.cur",
+    "SizeNWSE": "SizeNWSE.cur",
+    "SizeNESW": "SizeNESW.cur",
+    "SizeAll": "SizeAll.cur",
+    "UpArrow": "UpArrow.cur",
+    "Hand": "Hand.cur"
+  }
+}

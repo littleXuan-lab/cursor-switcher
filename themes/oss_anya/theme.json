@@ -1,0 +1,27 @@
+{
+  "id": "oss_anya",
+  "name": "阿尼亚 · Anya",
+  "description": "间谍过家家阿尼亚可爱粉红光标包（社区开源合集）",
+  "category": "opensource",
+  "accent": "#ec4899",
+  "preview_bg": "#fdf2f8",
+  "source_repo": "https://github.com/ctrlcat0xx/cursors",
+  "license": "Community",
+  "cursors": {
+    "Arrow": "Arrow.ani",
+    "Help": "Help.ani",
+    "AppStarting": "AppStarting.ani",
+    "Wait": "Wait.ani",
+    "Crosshair": "Crosshair.ani",
+    "IBeam": "IBeam.ani",
+    "NWPen": "NWPen.cur",
+    "No": "No.ani",
+    "SizeNS": "SizeNS.ani",
+    "SizeWE": "SizeWE.ani",
+    "SizeNWSE": "SizeNWSE.ani",
+    "SizeNESW": "SizeNESW.ani",
+    "SizeAll": "SizeAll.ani",
+    "UpArrow": "UpArrow.cur",
+    "Hand": "Hand.ani"
+  }
+}

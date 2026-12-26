@@ -1,0 +1,27 @@
+{
+  "id": "oss_anon",
+  "name": "千早爱音 · Anon",
+  "description": "MyGO!!!!! 千早爱音粉嫩系光标包（社区开源合集）",
+  "category": "opensource",
+  "accent": "#f43f5e",
+  "preview_bg": "#fff1f2",
+  "source_repo": "https://github.com/ctrlcat0xx/cursors",
+  "license": "Community",
+  "cursors": {
+    "Arrow": "Arrow.ani",
+    "Help": "Help.ani",
+    "AppStarting": "AppStarting.ani",
+    "Wait": "Wait.ani",
+    "Crosshair": "Crosshair.ani",
+    "IBeam": "IBeam.ani",
+    "NWPen": "NWPen.ani",
+    "No": "No.ani",
+    "SizeNS": "SizeNS.ani",
+    "SizeWE": "SizeWE.ani",
+    "SizeNWSE": "SizeNWSE.ani",
+    "SizeNESW": "SizeNESW.ani",
+    "SizeAll": "SizeAll.ani",
+    "UpArrow": "UpArrow.ani",
+    "Hand": "Hand.ani"
+  }
+}

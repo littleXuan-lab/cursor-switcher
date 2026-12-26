@@ -1,0 +1,27 @@
+{
+  "id": "oss_win11_dark",
+  "name": "Win11 暗夜极简",
+  "description": "Windows 11 现代圆角暗黑风光标（社区开源合集）",
+  "category": "opensource",
+  "accent": "#475569",
+  "preview_bg": "#f1f5f9",
+  "source_repo": "https://github.com/ctrlcat0xx/cursors",
+  "license": "Community",
+  "cursors": {
+    "Arrow": "Arrow.cur",
+    "Help": "Help.cur",
+    "AppStarting": "AppStarting.ani",
+    "Wait": "Wait.ani",
+    "Crosshair": "Crosshair.cur",
+    "IBeam": "IBeam.cur",
+    "NWPen": "NWPen.cur",
+    "No": "No.cur",
+    "SizeNS": "SizeNS.cur",
+    "SizeWE": "SizeWE.cur",
+    "SizeNWSE": "SizeNWSE.cur",
+    "SizeNESW": "SizeNESW.cur",
+    "SizeAll": "SizeAll.cur",
+    "UpArrow": "UpArrow.cur",
+    "Hand": "Hand.cur"
+  }
+}
