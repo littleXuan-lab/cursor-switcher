@@ -1,5 +1,6 @@
 """Windows UI tests. Never apply a cursor theme or launch a pet."""
 
+import ctypes
 import gc
 import time
 import unittest
@@ -48,6 +49,12 @@ class WindowStartupTest(unittest.TestCase):
         card = ui._card_widgets["builtin_02_qianxiao"]
         self.assertIs(card.portrait, ui._dv_art["qianxiao", 84])
         self.assertIsNotNone(ui._dv_art["header"])
+        self.assertEqual(len(ui._native_icons), 2)
+        user = ctypes.WinDLL("user32")
+        user.GetParent.restype = user.SendMessageW.restype = ctypes.c_void_p
+        hwnd = ctypes.c_void_p(user.GetParent(ctypes.c_void_p(ui.winfo_id())))
+        for slot, handle in enumerate(ui._native_icons):
+            self.assertEqual(user.SendMessageW(hwnd, 0x7F, slot, 0), handle)  # WM_GETICON
         ui.geometry("1100x740+5000+5000")
         self.settle()
         self.assertIsNotNone(card.narrow_previews)

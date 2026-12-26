@@ -22,6 +22,7 @@ import pet_bridge as pb
 from pet_panel import PanelButton, PetPanel
 from theme_generator import ensure_builtin_themes
 from ui_style import (
+    APP_ICON,
     BG,
     BLUSH,
     FONT,
@@ -85,6 +86,8 @@ def enable_hidpi() -> None:
 
 class CursorSwitcherApp(tk.Tk):
     def __init__(self) -> None:
+        # Give DeskVibe its own taskbar group instead of pythonw's default icon.
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LittleXuan.DeskVibe")
         super().__init__()
         # Win32 may expose a black client area between mapping a Tk window
         # and painting its children. Present only after the first paint.
@@ -120,6 +123,7 @@ class CursorSwitcherApp(tk.Tk):
         self._grid_rows = 0
         self._card_height = 186
 
+        self._native_icons = []
         self._setup_window_icon()
         self._setup_styles()
         self._build_ui()
@@ -151,6 +155,8 @@ class CursorSwitcherApp(tk.Tk):
             self.update()
             if not self.winfo_ismapped():
                 return
+            if not self._native_icons:
+                self._set_native_icons()
             self.attributes("-alpha", 1.0)
             self._presented = True
             self._schedule_cards()
@@ -159,7 +165,30 @@ class CursorSwitcherApp(tk.Tk):
             self._painting = False
 
     def _setup_window_icon(self):
-        self.iconphoto(True, icon(self, "logo", size=48))
+        try:
+            self.iconbitmap(default=str(APP_ICON))
+        except tk.TclError:
+            self.iconphoto(True, *(icon(self, "logo", size=size) for size in (16, 32, 48, 64)))
+
+    def _set_native_icons(self):
+        # Tk can stretch the first ICO frame to both sizes on scaled Windows desktops.
+        # Override that class default on the mapped top-level window only.
+        user = ctypes.WinDLL("user32")
+        user.GetParent.restype = user.LoadImageW.restype = ctypes.c_void_p
+        hwnd = user.GetParent(ctypes.c_void_p(self.winfo_id()))
+        if not hwnd:
+            return
+        for slot, metric in ((0, 49), (1, 11)):  # ICON_SMALL / LARGE, SM_CXSMICON / CXICON
+            size = user.GetSystemMetrics(metric)
+            handle = user.LoadImageW(None, str(APP_ICON), 1, size, size, 0x10)  # LR_LOADFROMFILE
+            if handle:
+                self._native_icons.append(handle)
+                user.SendMessageW(ctypes.c_void_p(hwnd), 0x80, slot, ctypes.c_void_p(handle))  # WM_SETICON
+
+    def destroy(self):
+        super().destroy()
+        for handle in getattr(self, "_native_icons", ()):
+            ctypes.windll.user32.DestroyIcon(ctypes.c_void_p(handle))
 
     def _setup_styles(self) -> None:
         style = ttk.Style(self)
@@ -1088,7 +1117,7 @@ class CursorSwitcherApp(tk.Tk):
         }
         self.patrol_now = PanelButton("立刻巡逻", partial(self._qianxiao_cmd, pb.IDM_PATROL_NOW))
         self.more = PanelButton("更多 ▾", self._show_qianxiao_menu)
-        self.combo_buttons = [
+        self._all_combo_buttons = [
             (PanelButton(combo["name"], partial(self._apply_theme_combo, combo)), combo)
             for combo in pb.THEME_COMBOS
         ]
@@ -1135,11 +1164,12 @@ class CursorSwitcherApp(tk.Tk):
             if self._pet_ready:
                 self._show_pet_controls()
             if self.current_view == "pet":
-                self._set_status(f"当前控制{PET_NAMES[pet]}，右侧设置只对她生效。")
+                self._set_status(f"当前控制{PET_NAMES[pet]}，联动套装和右侧设置已同步切换。")
         self._refresh_pet_ui()
 
     def _show_pet_controls(self) -> None:
         is_qianxiao = self.control_pet == "qianxiao"
+        self.combo_buttons = [pair for pair in self._all_combo_buttons if pair[1]["pet"] == self.control_pet]
         self.control_outfits = pb.QIANXIAO_OUTFITS if is_qianxiao else pb.OUTFITS
         skins = pb.QIANXIAO_SKINS if is_qianxiao else pb.DESK_SKINS
         self._skin_commands = {key: cmd for key, _, cmd, _ in skins}
@@ -1286,7 +1316,7 @@ class CursorSwitcherApp(tk.Tk):
                 self.after(35, finish)
                 return
             # An old response must not overwrite a newer action or selection.
-            if self._latest_pet_job is job:
+            if self._latest_pet_job is job and self.control_pet == target:
                 ok = job.exception() is None and job.result()
                 self._set_status(success if ok else failure)
             self.after(320, self._refresh_pet_ui)
@@ -1335,8 +1365,13 @@ class CursorSwitcherApp(tk.Tk):
         )
 
     def _apply_theme_combo(self, combo: Dict[str, object]) -> None:
-        # 1. 切换对应的鼠标样式
+        # A queued activation can arrive before the old canvas has repainted.
+        target = self.control_pet
+        if combo["pet"] != target:
+            return
         cid = str(combo["cursor_id"])
+        if PET_THEMES.get(cid, target) != target:
+            return
         target_theme = next((t for t in self.themes if t.id == cid), None)
         if not target_theme:
             self._set_status("缺少套装对应的光标主题，已取消联动。")
@@ -1344,13 +1379,11 @@ class CursorSwitcherApp(tk.Tk):
         if not self._apply_theme(target_theme):
             return
         # 2. 同步切换桌面宠物为 Bongo 桌台 + 对应服装 + 对应桌台皮肤
-        self._select_pet(str(combo.get("pet", "qingxue")))
-        target = self.control_pet
         cmds = [pb.IDM_VIEW_BONGO_DESK, int(combo["outfit_cmd"]), int(combo["skin_cmd"])]
         self._queue_pet_job(
             target,
             self._pet_operation(target, cmds),
-            f"✨ 已同步应用「{combo['name']}」：鼠标样式 + 桌宠服装 + 桌台皮肤全部就位！",
+            f"已为{PET_NAMES[target]}应用{combo['name']}和{combo['skin']}桌台，系统光标已切换为{target_theme.name}。",
             "✅ 已切换鼠标样式，但桌宠未能响应，请先点击「启动桌宠」。",
         )
 

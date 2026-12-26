@@ -5,6 +5,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageTk
 
+APP_ICON = Path(__file__).resolve().parent / "assets" / "deskvibe.ico"
+
 BG = "#edf3ff"
 INK = "#2a355e"
 SUB = "#475a85"
@@ -187,6 +189,14 @@ def icon(widget, name, color=VIOLET, size=18):
     key = name, color, size
     if key in root._dv_icons:
         return root._dv_icons[key]
+    if name == "logo":
+        try:
+            with Image.open(APP_ICON) as source:
+                logo = source.ico.getimage((size, size)).copy()
+            root._dv_icons[key] = ImageTk.PhotoImage(logo, master=root)
+            return root._dv_icons[key]
+        except OSError:
+            pass  # Use the vector fallback if the icon file is missing.
     img = Image.new("RGBA", (96, 96))
     d = ImageDraw.Draw(img)
 

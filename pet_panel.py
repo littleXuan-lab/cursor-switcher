@@ -313,29 +313,49 @@ class PetPanel(tk.Canvas):
                 label(self, 168, top + card_h / 2, "7 套服装    ·    5 款桌台    ·    键鼠同步", 14, SUB)
                 self._row(a._pet_view_btns.values(), 168, row_y, 311, 36, 2, 6)
 
-        combos = 16 + 2 * (card_h + 14)
-        box(self, outer, combos, end, h - 22, "white", 16, LINE)
-        self.create_image(53, combos + 29, image=icon(self, "link", VIOLET, 20))
-        label(self, 72, combos + 29, "联动套装", 18, INK, True)
-        label(self, end - 18, combos + 29, "同步切换光标、服装和桌台", 13, MUTED, anchor="e")
-        rows = (len(a.combo_buttons) + 1) // 2
-        step = (h - 30 - combos - 55) / rows
+        self._combos(16 + 2 * (card_h + 14), h - 22)
+
+    def _combos(self, top, bottom):
+        a = self.app
+        pink = a.control_pet == "qianxiao"
+        accent, fill = (ROSE, BLUSH) if pink else (VIOLET, BG)
+        name = a.pet_cards[a.control_pet].cget("text")
+        count = len(a.combo_buttons)
+        box(self, 24, top, 496, bottom, "white", 16, LINE)
+        self.create_image(52, top + 27, image=icon(self, "link", accent, 20))
+        label(self, 71, top + 27, f"{name} · 联动套装", 18, INK, True)
+        label(self, 478, top + 27, f"{count} 套  ·  同步光标、服装和桌台", 13, accent, anchor="e")
+        if not count:
+            return
+
+        # Keep each outfit and its desk visible even at minimum window height.
+        cols = 1 if count <= 3 else 2
+        rows = (count + cols - 1) // cols
+        step = (bottom - top - 58) / rows
+        themes = {theme.id: theme.name for theme in getattr(a, "themes", ())}
         for idx, (button, combo) in enumerate(a.combo_buttons):
-            row, col = divmod(idx, 2)
-            x, y = 40 + 224 * col, combos + 54 + row * step
-            bottom = y + step - 8
-            middle = (y + bottom) / 2
-            accent = combo["accent"]
-            self.bounds[button] = (x, y, x + 216, bottom)
-            box(self, x, y, x + 216, bottom, BLUSH if combo.get("pet") == "qianxiao" else BG, 14)
-            glyph, title = combo["name"].split(" ", 1)
-            header_y = middle - 11 if step >= 54 else middle
-            if self.emoji:
-                self.create_image(x + 20, header_y, image=self._icon(glyph, accent))
-            label(self, x + 38, header_y, title, 15, INK, True)
-            self.create_image(x + 195, header_y, image=icon(self, "arrow", MUTED, 16))
-            if step >= 54:
-                label(self, x + 11, middle + 12, combo["desc"], 13, SUB, limit=194)
+            row, col = divmod(idx, cols)
+            wide = cols == 1 or (idx == count - 1 and col == 0)
+            x = 40 + col * 224
+            end = x + (440 if wide else 216)
+            y = top + 50 + row * step
+            b = y + step - 6
+            mid = (y + b) / 2
+            self.bounds[button] = (x, y, end, b)
+            box(self, x, y, end, b, fill, 14)
+            self.create_image(x + 20, mid, image=icon(self, "outfit", combo["accent"], 20))
+            self.create_image(end - 17, mid, image=icon(self, "arrow", accent, 16))
+            cursor = themes.get(combo["cursor_id"], "缺少主题")
+            if wide:
+                label(self, x + 39, mid, combo["name"], 15, INK, True)
+                label(self, x + 120, mid, "桌台  " + combo["skin"], 13, SUB)
+                label(self, x + 243, mid, "光标  " + cursor, 13, SUB, limit=164)
+            else:
+                title_y = mid - 10 if step >= 52 else mid
+                label(self, x + 37, title_y, combo["name"], 14, INK, True)
+                label(self, x + 114, title_y, combo["skin"], 13, SUB)
+                if step >= 52:
+                    label(self, x + 37, mid + 10, "光标  " + cursor, 12, MUTED, limit=147)
 
     def _right(self, w, h):
         a = self.app

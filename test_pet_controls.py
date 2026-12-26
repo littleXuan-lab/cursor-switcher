@@ -157,13 +157,50 @@ class PetControlsTest(unittest.TestCase):
         self.assertEqual(self.post.call_args_list[-2:], [
             call(101, pb.WM_COMMAND, 2021, 0), call(101, pb.WM_COMMAND, 2031, 0)
         ])
-        with patch.object(ui, "_apply_theme", return_value=False) as apply_theme:
-            ui.themes = [app.ce.CursorTheme(item["cursor_id"], "Test", "", "builtin")
-                         for item in pb.THEME_COMBOS]
-            for idx, (button, _) in enumerate(ui.combo_buttons):
-                click(button)
-                apply_theme.assert_called_with(ui.themes[idx])
-            self.assertEqual(apply_theme.call_count, len(ui.combo_buttons))
+        ui.themes = app.ce.load_themes_from_dir(app.THEMES_DIR)
+        by_id = {theme.id: theme for theme in ui.themes}
+        with patch.object(ui, "_apply_theme", return_value=True) as apply_theme:
+            for pet, hwnd, outfits, skins in (
+                ("qingxue", 101, pb.OUTFITS, [2031, 2034, 2032, 2033, 2035, 2031, 2032]),
+                ("qianxiao", 102, pb.QIANXIAO_OUTFITS, [2031, 2035, 2031]),
+            ):
+                ui.pet_selectors[pet].invoke()
+                ui.update()
+                self.assertEqual(len(ui.combo_buttons), len(outfits))
+                for (button, combo), (_, name, cmd, _), skin in zip(ui.combo_buttons, outfits, skins):
+                    self.assertEqual(combo["pet"], pet)
+                    self.assertIn(combo["name"], name)
+                    self.post.reset_mock()
+                    apply_theme.reset_mock()
+                    click(button)
+                    apply_theme.assert_called_once_with(by_id[combo["cursor_id"]])
+                    self.assertEqual(ui.control_pet, pet)
+                    self.assertEqual(self.post.call_args_list, [
+                        call(hwnd, pb.WM_COMMAND, action, 0) for action in (2021, cmd, skin)
+                    ])
+
+    def test_hidden_presets_cannot_switch_pet_or_cursor(self):
+        ui = self.ui
+        ui.geometry("1100x581+5000+5000")
+        ui.pet_page.pack(fill="both", expand=True)
+        ui.deiconify()
+        ui.themes = app.ce.load_themes_from_dir(app.THEMES_DIR)
+        with patch.object(ui, "_apply_theme") as apply_theme:
+            for pet in ("qingxue", "qianxiao", "qingxue"):
+                ui._select_pet(pet)
+                ui.update()
+                for button, combo in ui._all_combo_buttons:
+                    if combo["pet"] != pet:
+                        self.assertNotIn(button, ui.panel.bounds)
+                        button.invoke()
+                    else:
+                        x, y, r, b = ui.panel.bounds[button]
+                        self.assertTrue(0 <= x < r <= ui.panel.winfo_width())
+                        self.assertTrue(0 <= y < b <= ui.panel.winfo_height())
+                        self.assertGreaterEqual(b - y, 30)
+                self.assertEqual(ui.control_pet, pet)
+            apply_theme.assert_not_called()
+            self.post.assert_not_called()
 
     def test_all_right_panel_commands(self):
         ui = self.ui

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import ctypes
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -131,57 +130,37 @@ TOGGLES: List[Tuple[str, str, int]] = [
     ("bongo_lock", "锁定桌台", IDM_TOGGLE_BONGO_LOCK),
 ]
 
-# 「鼠标样式 + 桌宠服装 + 手绘桌台」一键套装联动
-THEME_COMBOS: List[Dict[str, object]] = [
-    {
-        "name": "❄ 冰晶初雪套装",
-        "desc": "晴雪 · 初雪毛衣 · 冰晶蓝",
-        "accent": "#0ea5e9",
-        "cursor_id": "builtin_01_qingxue",
-        "outfit_cmd": IDM_OUTFIT_CHUXUE,
-        "skin_cmd": IDM_SKIN_ICE,
-    },
-    {
-        "name": "🌸 樱粉联动套装",
-        "desc": "千筱 · 粉绒大衣 · 樱雪初晴",
-        "accent": "#ec4899",
-        "cursor_id": "builtin_02_qianxiao",
-        "pet": "qianxiao",
-        "outfit_cmd": QIANXIAO_OUTFITS[0][2],
-        "skin_cmd": QIANXIAO_SAKURA,
-    },
-    {
-        "name": "⚡ 极夜赛博套装",
-        "desc": "晴雪 · 赛博装 · 极夜霓虹",
-        "accent": "#06b6d4",
-        "cursor_id": "builtin_cyber_neon",
-        "outfit_cmd": IDM_OUTFIT_CYBER,
-        "skin_cmd": IDM_SKIN_MIDNIGHT,
-    },
-    {
-        "name": "🍵 森系抹茶套装",
-        "desc": "晴雪 · 水手服 · 抹茶拿铁",
-        "accent": "#10b981",
-        "cursor_id": "builtin_matcha_mint",
-        "outfit_cmd": IDM_OUTFIT_QINGWAN,
-        "skin_cmd": IDM_SKIN_MATCHA,
-    },
-    {
-        "name": "🖤 暗夜黑金女仆",
-        "desc": "晴雪 · 女仆装 · 极夜霓虹",
-        "accent": "#d97706",
-        "cursor_id": "builtin_obsidian_gold",
-        "outfit_cmd": IDM_OUTFIT_MAID,
-        "skin_cmd": IDM_SKIN_MIDNIGHT,
-    },
-    {
-        "name": "☕ 冬日暖咖套装",
-        "desc": "晴雪 · 朱灯冬袄 · 暖咖",
-        "accent": "#ea580c",
-        "cursor_id": "oss_bibata_amber",
-        "outfit_cmd": IDM_OUTFIT_ZHUDENG,
-        "skin_cmd": IDM_SKIN_CAFE,
-    },
+# Resolve each preset against its owner's command tables. Identical numeric
+# command IDs can mean different outfits and skins in the two processes.
+def _combo(pet, outfit_id, skin_id, cursor_id):
+    outfits, skins = {
+        "qingxue": (OUTFITS, DESK_SKINS),
+        "qianxiao": (QIANXIAO_OUTFITS, QIANXIAO_SKINS),
+    }[pet]
+    _, outfit, outfit_cmd, accent = next(row for row in outfits if row[0] == outfit_id)
+    _, skin, skin_cmd, _ = next(row for row in skins if row[0] == skin_id)
+    return {
+        "pet": pet,
+        "name": outfit.split(" ")[-1],
+        "skin": skin.split(" ")[-1],
+        "accent": accent,
+        "cursor_id": cursor_id,
+        "outfit_cmd": outfit_cmd,
+        "skin_cmd": skin_cmd,
+    }
+
+
+THEME_COMBOS = [
+    _combo("qingxue", "chuxue", "ice", "builtin_01_qingxue"),
+    _combo("qingxue", "qingwan", "matcha", "builtin_matcha_mint"),
+    _combo("qingxue", "maid", "midnight", "builtin_obsidian_gold"),
+    _combo("qingxue", "sakura_maid", "sakura", "builtin_sakura_cream"),
+    _combo("qingxue", "zhudeng", "cafe", "oss_bibata_amber"),
+    _combo("qingxue", "urban", "ice", "builtin_frost_crystal"),
+    _combo("qingxue", "cyber", "midnight", "builtin_cyber_neon"),
+    _combo("qianxiao", "pink_coat", "sakura", "builtin_02_qianxiao"),
+    _combo("qianxiao", "xmas_snow", "cafe", "builtin_frost_crystal"),
+    _combo("qianxiao", "berry_maid", "sakura", "builtin_sakura_cream"),
 ]
 
 
