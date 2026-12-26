@@ -119,16 +119,16 @@ TOGGLES: List[Tuple[str, str, int]] = [
 # 「鼠标样式 + 桌宠服装 + 手绘桌台」一键套装联动
 THEME_COMBOS: List[Dict[str, object]] = [
     {
-        "name": "❄ 晴雪初雪套装",
-        "desc": "晴雪 Q 版光标 + 初雪毛衣 + 雪中客冰晶桌台",
+        "name": "❄ 冰晶初雪套装",
+        "desc": "晴雪动态光标 + 初雪毛衣 + 雪中客冰晶桌台",
         "accent": "#0ea5e9",
         "cursor_id": "builtin_01_qingxue",
         "outfit_cmd": IDM_OUTFIT_CHUXUE,
         "skin_cmd": IDM_SKIN_ICE,
     },
     {
-        "name": "🎀 千筱樱粉套装",
-        "desc": "千筱 Q 版光标 + 樱粉女仆装 + 樱雪初晴桌台",
+        "name": "🌸 樱粉联动套装",
+        "desc": "千筱动态光标 + 桌宠樱粉女仆 + 樱雪桌台",
         "accent": "#ec4899",
         "cursor_id": "builtin_02_qianxiao",
         "outfit_cmd": IDM_OUTFIT_SAKURA_MAID,
