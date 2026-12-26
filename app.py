@@ -61,6 +61,10 @@ def enable_hidpi() -> None:
 class CursorSwitcherApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
+        # Win32 may expose a black client area between mapping a Tk window
+        # and painting its children. Present only after the first paint.
+        self.withdraw()
+        self.attributes("-alpha", 0.0)
         self.title("灵动桌面 · DeskVibe")
         self.geometry("1280x840")
         self.minsize(1100, 740)
@@ -85,14 +89,48 @@ class CursorSwitcherApp(tk.Tk):
         self._insp_ani_roles: Dict[str, List[ImageTk.PhotoImage]] = {}
         self._insp_ani_tick: int = 0
         self._card_widgets: Dict[str, tk.Frame] = {}
+        self._card_timer = None
+        self._presented = False
+        self._pending_cards = []
+        self._grid_rows = 0
+        self._card_height = 166 + round(self.winfo_fpixels("1i") * 0.70)
 
         self._setup_window_icon()
         self._setup_styles()
         self._build_ui()
         self._reload_themes(select_first=True)
-        self._sync_system_state()
         self._poll_pet_status()
         self._tick_inspector_animation()
+        self._painting = False
+        self.bind("<Unmap>", self._on_unmap, add=True)
+        self.bind("<Map>", self._on_map, add=True)
+        self.update_idletasks()
+        self.deiconify()
+
+    def _on_unmap(self, event):
+        if event.widget is self:
+            self._presented = False
+            self.attributes("-alpha", 0.0)
+
+    def _on_map(self, event):
+        if event.widget is self and not self._presented and not self._painting:
+            self.after_idle(self._present_window)
+
+    def _present_window(self):
+        if self._painting or self._presented or not self.winfo_ismapped():
+            return
+        self._painting = True
+        try:
+            # Tk idle layout alone doesn't dispatch native WM_PAINT messages.
+            # Drain those once while invisible, including on taskbar restore.
+            self.update()
+            if not self.winfo_ismapped():
+                return
+            self.attributes("-alpha", 1.0)
+            self._presented = True
+            self._schedule_cards()
+        finally:
+            self._painting = False
 
     def _setup_window_icon(self) -> None:
         try:
@@ -142,13 +180,13 @@ class CursorSwitcherApp(tk.Tk):
         return photos
 
     def _tick_inspector_animation(self) -> None:
-        if self.current_view == "cursor" and self._insp_ani_roles:
+        if self._presented and self.current_view == "cursor" and self._insp_ani_roles:
             self._insp_ani_tick += 1
             for role, frames in self._insp_ani_roles.items():
                 if len(frames) > 1:
-                    lbl = self._role_img_labels.get(role)
-                    if lbl is not None:
-                        lbl.configure(image=frames[self._insp_ani_tick % len(frames)])
+                    self.grid_stage.itemconfigure(
+                        self._role_images[role], image=frames[self._insp_ani_tick % len(frames)]
+                    )
         self.after(115, self._tick_inspector_animation)
 
     # ==========================================================================
@@ -338,7 +376,7 @@ class CursorSwitcherApp(tk.Tk):
         self._canvas_window = self.canvas.create_window(
             (0, 0), window=self.cards_frame, anchor="nw"
         )
-        self.canvas.configure(yscrollcommand=self.vscroll.set)
+        self.canvas.configure(yscrollcommand=self._on_scroll)
 
         self.canvas.pack(side="left", fill="both", expand=True)
         self.vscroll.pack(side="right", fill="y")
@@ -365,7 +403,7 @@ class CursorSwitcherApp(tk.Tk):
 
         # 页面 B：桌面宠物控制台
         self.pet_page = tk.Frame(self.page_host, bg=BG_APP)
-        self._build_pet_page()
+        self._init_pet_state()
         self._update_nav_styles()
 
         # 3. 底部状态栏
@@ -466,13 +504,12 @@ class CursorSwitcherApp(tk.Tk):
             bg=BG_SURFACE,
         ).pack(anchor="w", pady=(0, 6))
 
-        self.grid_stage = tk.Frame(
-            pad,
-            bg=BG_SUBTLE,
-            highlightbackground=BORDER_COLOR,
-            highlightthickness=1,
-            padx=6,
-            pady=8,
+        # A single double-buffered preview avoids 45 child windows repainting
+        # separately at startup and on restoration from the taskbar.
+        self._role_height = 46 + round(self.winfo_fpixels("1i") / 5)
+        self.grid_stage = tk.Canvas(
+            pad, height=3 * self._role_height + 12, bg=BG_SUBTLE,
+            bd=0, highlightbackground=BORDER_COLOR, highlightthickness=1,
         )
         self.grid_stage.pack(fill="x")
 
@@ -493,25 +530,14 @@ class CursorSwitcherApp(tk.Tk):
             "UpArrow": "候选",
             "Hand": "链接",
         }
-        self._role_img_labels: Dict[str, tk.Label] = {}
-        self._role_cell_frames: List[tk.Frame] = []
-        for idx, (role, zh_name) in enumerate(ce.CURSOR_ROLES):
-            r, c = divmod(idx, 5)
-            cell = tk.Frame(self.grid_stage, bg=BG_SUBTLE, padx=2, pady=4)
-            cell.grid(row=r, column=c, sticky="nsew", padx=2, pady=3)
-            self.grid_stage.grid_columnconfigure(c, weight=1, uniform="role_col")
-            img_lbl = tk.Label(cell, bg=BG_SUBTLE, width=30, height=30)
-            img_lbl.pack()
-            txt_lbl = tk.Label(
-                cell,
-                text=short_labels.get(role, zh_name),
-                font=(FONT_FAMILY, 8),
-                fg=TEXT_SECONDARY,
-                bg=BG_SUBTLE,
-            )
-            txt_lbl.pack()
-            self._role_img_labels[role] = img_lbl
-            self._role_cell_frames.append(cell)
+        self._role_images = {}
+        for role, zh_name in ce.CURSOR_ROLES:
+            self._role_images[role] = self.grid_stage.create_image(0, 0)
+            self.grid_stage.create_text(0, 0, text=short_labels.get(role, zh_name),
+                                        font=(FONT_FAMILY, 8), tags=("label", role))
+            self.grid_stage.create_text(0, 0, text="", font=(FONT_FAMILY, 8),
+                                        tags=("label", f"default_{role}"))
+        self.grid_stage.bind("<Configure>", self._position_roles)
 
         # 实时悬停体验区
         tk.Label(
@@ -584,6 +610,15 @@ class CursorSwitcherApp(tk.Tk):
     # 数据加载与卡片渲染
     # ==========================================================================
 
+    def _position_roles(self, event):
+        for idx, (role, item) in enumerate(self._role_images.items()):
+            row, col = divmod(idx, 5)
+            x = 7 + (col + 0.5) * (event.width - 14) / 5
+            y = 30 + row * self._role_height
+            self.grid_stage.coords(item, x, y)
+            self.grid_stage.coords(f"default_{role}", x, y)
+            self.grid_stage.coords(role, x, y + 31)
+
     def _reload_themes(self, select_first: bool = False, select_id: Optional[str] = None) -> None:
         disk_themes = ce.load_themes_from_dir(THEMES_DIR)
         featured_oc = [t for t in disk_themes if t.id in PET_THEMES]
@@ -639,10 +674,6 @@ class CursorSwitcherApp(tk.Tk):
 
         self._refresh_size_buttons()
 
-    def _sync_system_state(self) -> None:
-        self._detect_active_theme()
-        self._refresh_card_highlights()
-
     def _refresh_size_buttons(self) -> None:
         nearest = min((32, 48, 64), key=lambda s: abs(s - self.current_size_px))
         for px, btn in self._size_btns.items():
@@ -675,6 +706,7 @@ class CursorSwitcherApp(tk.Tk):
 
     def _set_category(self, category: str) -> None:
         self.current_category = category
+        self.canvas.yview_moveto(0)
         self._update_tab_counts()
         self._render_cards()
 
@@ -694,6 +726,10 @@ class CursorSwitcherApp(tk.Tk):
             self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
 
     def _render_cards(self) -> None:
+        self._pending_cards.clear()
+        for row in range(self._grid_rows):
+            self.cards_frame.grid_rowconfigure(row, minsize=0)
+        self._grid_rows = 0
         if self._empty_card is not None:
             self._empty_card.destroy()
             self._empty_card = None
@@ -724,108 +760,138 @@ class CursorSwitcherApp(tk.Tk):
             empty.grid(row=0, column=0, columnspan=cols, sticky="ew")
             return
 
+        # Reserve scroll space up front. Only instantiate cards near the viewport.
+        self._grid_rows = (len(self.filtered_themes) + cols - 1) // cols
+        for row in range(self._grid_rows):
+            self.cards_frame.grid_rowconfigure(row, minsize=self._card_height)
+        for idx, theme in enumerate(self.filtered_themes):
+            r, c = divmod(idx, cols)
+            if theme.id in self._card_widgets:
+                self._card_widgets[theme.id].grid(row=r, column=c)
+            elif r < 2:
+                self._build_card(theme, r, c)
+            else:
+                self._pending_cards.append((theme, r, c))
+        self._schedule_cards()
+
+    def _on_scroll(self, first, last):
+        self.vscroll.set(first, last)
+        self._schedule_cards()
+
+    def _schedule_cards(self):
+        if self._presented and self._pending_cards and self._card_timer is None and self.current_view == "cursor":
+            self._card_timer = self.after(20, self._fill_viewport)
+
+    def _fill_viewport(self):
+        self._card_timer = None
+        if not self._presented or self.current_view != "cursor":
+            return
+        top = self.canvas.canvasy(0)
+        bottom = top + self.canvas.winfo_height()
+        # One extra row allows for scrolling. Yield between cards so clicks,
+        # resizing and scrolling can preempt offscreen preview generation.
+        for idx, (theme, row, col) in enumerate(self._pending_cards):
+            _, y, _, height = self.cards_frame.grid_bbox(0, row)
+            if y + height >= top - height and y < bottom + height:
+                self._pending_cards.pop(idx)
+                self._build_card(theme, row, col)
+                self._schedule_cards()
+                return
+
+    def _build_card(self, theme, r, c):
         cat_zh = {
             "opensource": "开源精选",
             "builtin": "内置原创",
             "system": "系统自带",
             "custom": "本地导入",
         }
+        is_selected = self.selected_theme is not None and self.selected_theme.id == theme.id
 
-        for idx, theme in enumerate(self.filtered_themes):
-            r, c = divmod(idx, cols)
-            if theme.id in self._card_widgets:
-                self._card_widgets[theme.id].grid(row=r, column=c)
-                continue
-            is_selected = self.selected_theme is not None and self.selected_theme.id == theme.id
+        card = tk.Frame(
+            self.cards_frame,
+            bg=BG_SURFACE,
+            highlightbackground=BORDER_ACTIVE if is_selected else BORDER_COLOR,
+            highlightthickness=2 if is_selected else 1,
+            cursor="hand2",
+        )
+        card.grid(row=r, column=c, sticky="nsew", padx=7, pady=7)
+        self._card_widgets[theme.id] = card
 
-            card = tk.Frame(
-                self.cards_frame,
-                bg=BG_SURFACE,
-                highlightbackground=BORDER_ACTIVE if is_selected else BORDER_COLOR,
-                highlightthickness=2 if is_selected else 1,
-                cursor="hand2",
-            )
-            card.grid(row=r, column=c, sticky="nsew", padx=7, pady=7)
-            self._card_widgets[theme.id] = card
-
-            # 预览舞台（显示 5 个核心光标）
-            stage = tk.Frame(card, bg=theme.preview_bg, height=74)
-            stage.pack(fill="x", padx=10, pady=(10, 8))
-            stage.pack_propagate(False)
-
-            icons_row = tk.Frame(stage, bg=theme.preview_bg)
-            icons_row.place(relx=0.5, rely=0.5, anchor="center")
-
-            for role in ce.PREVIEW_ROLES:
-                p = theme.cursors.get(role, "")
-                photo = self._get_cursor_photo(p, size=32)
-                if photo:
-                    lbl = tk.Label(icons_row, image=photo, bg=theme.preview_bg)
-                else:
-                    lbl = tk.Label(
-                        icons_row, text="·", font=(FONT_FAMILY, 11),
-                        fg=TEXT_MUTED, bg=theme.preview_bg, width=3
-                    )
-                lbl.pack(side="left", padx=8)
-                self._bind_card_events(lbl, theme)
-
-            # 标题行
-            meta_row = tk.Frame(card, bg=BG_SURFACE)
-            meta_row.pack(fill="x", padx=12)
-
-            name_lbl = tk.Label(
-                meta_row,
-                text=theme.name,
-                font=(FONT_FAMILY, 11, "bold"),
-                fg=TEXT_PRIMARY,
-                bg=BG_SURFACE,
-            )
-            name_lbl.pack(side="left")
-
-            badge = tk.Label(meta_row, padx=7, pady=1)
-            badge.pack(side="right")
-
-            desc_lbl = tk.Label(
-                card,
-                text=theme.description or "点击预览完整 15 种光标",
-                font=(FONT_FAMILY, 8),
-                fg=TEXT_MUTED,
-                bg=BG_SURFACE,
-                anchor="w",
-                justify="left",
-                wraplength=300,
-            )
-            desc_lbl.pack(fill="x", padx=12, pady=(4, 10))
-
-            # 底部一键应用按钮
-            btn_row = tk.Frame(card, bg=BG_SURFACE)
-            btn_row.pack(fill="x", padx=12, pady=(0, 12))
-
-            apply_btn = tk.Button(
-                btn_row,
-                activebackground=PRIMARY_HOVER,
-                activeforeground="#ffffff",
-                relief="flat",
-                bd=0,
-                pady=5,
-                cursor="hand2",
-                command=lambda t=theme: self._apply_theme(t),
-            )
-            if theme.id in PET_THEMES:
-                apply_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
-                tk.Button(
-                    btn_row, text="光标 + 巡逻", font=(FONT_FAMILY, 9, "bold"),
-                    bg=theme.accent, fg="white", activebackground=PRIMARY_HOVER,
-                    activeforeground="white", relief="flat", bd=0, pady=5, cursor="hand2",
-                    command=lambda t=theme: self._apply_pet_theme(t, "full_pet"),
-                ).pack(side="left", fill="x", expand=True)
+        # 预览舞台（显示 5 个核心光标）
+        stage = tk.Canvas(card, bg=theme.preview_bg, height=74, width=1, bd=0, highlightthickness=0)
+        stage.pack(fill="x", padx=10, pady=(10, 8))
+        for idx, role in enumerate(ce.PREVIEW_ROLES):
+            photo = self._get_cursor_photo(theme.cursors.get(role, ""), size=32)
+            x = (idx - (len(ce.PREVIEW_ROLES) - 1) / 2) * 52
+            if photo:
+                stage.create_image(x, 37, image=photo)
             else:
-                apply_btn.pack(fill="x")
+                stage.create_text(x, 37, text="·", fill=TEXT_MUTED, font=(FONT_FAMILY, 11))
 
-            self._card_status[theme.id] = (badge, apply_btn, cat_zh.get(theme.category, "主题"), theme.accent)
-            self._update_card_status(theme.id)
-            for w in (card, stage, icons_row, meta_row, name_lbl, badge, desc_lbl):
-                self._bind_card_events(w, theme)
+        def center_icons(event):
+            bounds = stage.bbox("all")
+            if bounds:
+                stage.move("all", (event.width - bounds[0] - bounds[2]) // 2, 0)
+
+        stage.bind("<Configure>", center_icons)
+
+        # 标题行
+        meta_row = tk.Frame(card, bg=BG_SURFACE)
+        meta_row.pack(fill="x", padx=12)
+
+        name_lbl = tk.Label(
+            meta_row,
+            text=theme.name,
+            font=(FONT_FAMILY, 11, "bold"),
+            fg=TEXT_PRIMARY,
+            bg=BG_SURFACE,
+        )
+        name_lbl.pack(side="left")
+
+        badge = tk.Label(meta_row, padx=7, pady=1)
+        badge.pack(side="right")
+
+        desc_lbl = tk.Label(
+            card,
+            text=theme.description or "点击预览完整 15 种光标",
+            font=(FONT_FAMILY, 8),
+            fg=TEXT_MUTED,
+            bg=BG_SURFACE,
+            anchor="w",
+            justify="left",
+            wraplength=300,
+        )
+        desc_lbl.pack(fill="x", padx=12, pady=(4, 10))
+
+        # 底部一键应用按钮
+        btn_row = tk.Frame(card, bg=BG_SURFACE)
+        btn_row.pack(fill="x", padx=12, pady=(0, 12))
+
+        apply_btn = tk.Button(
+            btn_row,
+            activebackground=PRIMARY_HOVER,
+            activeforeground="#ffffff",
+            relief="flat",
+            bd=0,
+            pady=5,
+            cursor="hand2",
+            command=lambda t=theme: self._apply_theme(t),
+        )
+        if theme.id in PET_THEMES:
+            apply_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
+            tk.Button(
+                btn_row, text="光标 + 巡逻", font=(FONT_FAMILY, 9, "bold"),
+                bg=theme.accent, fg="white", activebackground=PRIMARY_HOVER,
+                activeforeground="white", relief="flat", bd=0, pady=5, cursor="hand2",
+                command=lambda t=theme: self._apply_pet_theme(t, "full_pet"),
+            ).pack(side="left", fill="x", expand=True)
+        else:
+            apply_btn.pack(fill="x")
+
+        self._card_status[theme.id] = (badge, apply_btn, cat_zh.get(theme.category, "主题"), theme.accent)
+        self._update_card_status(theme.id)
+        for w in (card, stage, meta_row, name_lbl, badge, desc_lbl):
+            self._bind_card_events(w, theme)
 
     def _update_card_status(self, theme_id):
         if theme_id not in self._card_status:
@@ -901,30 +967,17 @@ class CursorSwitcherApp(tk.Tk):
         lbl_fg = "#cbd5e1" if is_dark_stage else TEXT_SECONDARY
 
         self.grid_stage.configure(bg=stage_bg)
-        for cell in self._role_cell_frames:
-            cell.configure(bg=stage_bg)
-            for child in cell.winfo_children():
-                if isinstance(child, tk.Label):
-                    child.configure(bg=stage_bg)
-                    if child.cget("text"):
-                        child.configure(fg=lbl_fg)
-
+        self.grid_stage.itemconfigure("label", fill=lbl_fg)
         self._insp_ani_roles.clear()
         self._insp_ani_tick = 0
-        for role, lbl in self._role_img_labels.items():
-            p = theme.cursors.get(role, "")
-            if p and p.lower().endswith(".ani"):
-                frames = self._get_cursor_ani_photos(p, size=28)
-                if frames:
-                    lbl.configure(image=frames[0], text="")
-                    if len(frames) > 1:
-                        self._insp_ani_roles[role] = frames
-                    continue
-            photo = self._get_cursor_photo(p, size=28)
-            if photo:
-                lbl.configure(image=photo, text="")
-            else:
-                lbl.configure(image="", text="默认", font=(FONT_FAMILY, 8), fg=lbl_fg)
+        for role, item in self._role_images.items():
+            path = theme.cursors.get(role, "")
+            frames = self._get_cursor_ani_photos(path, size=28) if path.lower().endswith(".ani") else []
+            if len(frames) > 1:
+                self._insp_ani_roles[role] = frames
+            photo = frames[0] if frames else self._get_cursor_photo(path, size=28)
+            self.grid_stage.itemconfigure(item, image=photo or "")
+            self.grid_stage.itemconfigure(f"default_{role}", text="" if photo else "默认")
 
         # 文件夹与删除按钮状态
         if theme.folder and os.path.isdir(theme.folder):
@@ -1111,7 +1164,10 @@ class CursorSwitcherApp(tk.Tk):
         if view == "cursor":
             self.pet_page.pack_forget()
             self.cursor_page.pack(fill="both", expand=True)
+            self._schedule_cards()
         else:
+            if not self._pet_ready:
+                self._build_pet_page()
             self.cursor_page.pack_forget()
             self.pet_page.pack(fill="both", expand=True)
             self._refresh_pet_ui()
@@ -1132,12 +1188,15 @@ class CursorSwitcherApp(tk.Tk):
         else:
             self._pet_start()
 
-    def _build_pet_page(self) -> None:
+    def _init_pet_state(self) -> None:
         self.control_pet = "qianxiao" if pb.qianxiao_hwnd() and not pb.is_pet_running() else "qingxue"
         # Serialize commands per window. A cold launch must never block Tk or
         # allow a later command to start a second copy of the same pet.
         self._pet_workers = {key: ThreadPoolExecutor(max_workers=1) for key in PET_NAMES}
         self._latest_pet_job = None
+        self._pet_ready = False
+
+    def _build_pet_page(self) -> None:
         self.pet_cards = {}
         wrap = tk.Frame(self.pet_page, bg=BG_APP)
         wrap.pack(fill="both", expand=True, padx=20, pady=16)
@@ -1392,6 +1451,7 @@ class CursorSwitcherApp(tk.Tk):
         self.control_body.pack_propagate(False)
         self.control_body.bind("<Configure>", self._fit_pet_controls)
         self._build_pet_controls()
+        self._pet_ready = True
 
     def _bind_pet_card(self, card: tk.Frame, pet: str) -> None:
         self.pet_cards[pet] = card
@@ -1410,7 +1470,8 @@ class CursorSwitcherApp(tk.Tk):
         # Selection must never start a pet or apply a cursor theme.
         if self.control_pet != pet:
             self.control_pet = pet
-            self._show_pet_controls()
+            if self._pet_ready:
+                self._show_pet_controls()
             if self.current_view == "pet":
                 self._set_status(f"当前控制{PET_NAMES[pet]}，右侧设置只对她生效。")
         self._refresh_pet_ui()
@@ -1692,8 +1753,11 @@ class CursorSwitcherApp(tk.Tk):
 
     def _refresh_pet_ui(self) -> None:
         q_running = bool(pb.qianxiao_hwnd())
-        configs = {key: pb.read_pet_config(key) for key in PET_NAMES}
         running = pb.is_pet_running()
+        if not self._pet_ready:
+            self._nav_btns["pet"].configure(text="🐾 桌面宠物 ●" if running or q_running else "🐾 桌面宠物")
+            return
+        configs = {key: pb.read_pet_config(key) for key in PET_NAMES}
         state = (self.control_pet, running, q_running, configs)
         if state == getattr(self, "_last_pet_state", None):
             return

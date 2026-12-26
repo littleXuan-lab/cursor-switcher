@@ -1,4 +1,5 @@
 """Windows UI regression tests. Intercept outgoing commands before they reach either pet."""
+import gc
 import threading
 import time
 import tkinter as tk
@@ -15,7 +16,7 @@ class PetControlsTest(unittest.TestCase):
         ui = app.CursorSwitcherApp.__new__(app.CursorSwitcherApp)
         tk.Tk.__init__(ui)
         ui.withdraw()
-        self.addCleanup(ui.destroy)
+        self.addCleanup(self.close)
         self.ui = ui
         ui.current_view = "pet"
         ui._nav_btns = {"pet": tk.Button(ui)}
@@ -39,11 +40,17 @@ class PetControlsTest(unittest.TestCase):
         post = patch.object(pb.user32, "PostMessageW", return_value=1)
         self.post = post.start()
         self.addCleanup(post.stop)
+        ui._init_pet_state()
         ui._build_pet_page()
         for worker in ui._pet_workers.values():
             self.addCleanup(worker.shutdown)
         self.addCleanup(self.cancel_callbacks)
         ui._refresh_pet_ui()
+
+    def close(self):
+        self.ui.destroy()
+        del self.ui
+        gc.collect()
 
     def cancel_callbacks(self):
         for callback in self.ui.tk.call("after", "info"):
