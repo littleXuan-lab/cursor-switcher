@@ -133,7 +133,7 @@ def character_art(widget):
             header.putalpha(alpha.resize(header.size))
             photos["header"] = ImageTk.PhotoImage(header, master=root)
             for name, bounds in (("qingxue", (560, 38, 1100, 648)), ("qianxiao", (1110, 38, 1650, 648))):
-                for width, height in ((84, 95), (112, 126)):
+                for width, height in ((56, 63), (84, 95), (112, 126)):
                     image = src.resize((width, height), Image.Resampling.LANCZOS, box=bounds).convert("RGBA")
                     mask = Image.new("L", image.size)
                     ImageDraw.Draw(mask).rounded_rectangle((0, 0, width - 1, height - 1), radius=13, fill=255)
@@ -367,7 +367,7 @@ class Action(tk.Canvas):
         return int(
             not self.disabled
             and self.winfo_viewable()
-            and not any(key != view and f".{key}Page." in str(self) for key in ("cursor", "pet"))
+            and not any(key != view and f".{key}Page." in str(self) for key in ("cursor", "pet", "life"))
         )
 
     def _click(self, e):

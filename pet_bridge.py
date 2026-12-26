@@ -192,6 +192,13 @@ def qianxiao_hwnd() -> Optional[int]:
     return user32.FindWindowW("QianxiaoStandalonePetWndClass", None)
 
 
+def life_reaction(pet: str, action: str) -> bool:
+    """Notify an existing companion without launching it or changing its view."""
+    hwnd = {"qingxue": get_pet_hwnd, "qianxiao": qianxiao_hwnd}[pet]()
+    command = {"touch": 5001, "start": 5002, "claim": 5003, "eat": 5004, "gift": 5005}[action]
+    return bool(hwnd and user32.PostMessageW(hwnd, WM_COMMAND, command, 0))
+
+
 def control_qianxiao(*commands: int) -> bool:
     """Only address Qianxiao. Her skin command IDs differ from Qingxue's."""
     hwnd = qianxiao_hwnd()

@@ -49,26 +49,16 @@ class PanelButton:
             self.command()
 
 
-class PetPanel(tk.Canvas):
+class ButtonCanvas(tk.Canvas):
     """Draw the current state once per change. Pointer and keyboard share the same actions."""
 
-    def __init__(self, parent, app):
+    def __init__(self, parent, app, view):
         super().__init__(
-            parent, bg=BG, bd=0, highlightthickness=0, takefocus=lambda _: int(app.current_view == "pet")
+            parent, bg=BG, bd=0, highlightthickness=0, takefocus=lambda _: int(app.current_view == view)
         )
         self.app = app
         self.bounds = {}
         self.pressed = self.hovered = self.focused = None
-        self._redraw_id = None
-        self._right_id = None
-        self.icons = {}
-        try:
-            self.emoji = ImageFont.truetype("seguiemj.ttf", 16)
-        except OSError:
-            self.emoji = None
-        art = character_art(self)
-        self.qingxue = art.get(("qingxue", 112)) or self._portrait(app.pet_assets["qingxue"], 106)
-        self.qianxiao = art.get(("qianxiao", 112)) or self._portrait(app.pet_assets["qianxiao"], 96)
         self.bind("<Configure>", self.invalidate)
         self.bind("<Motion>", self._motion)
         self.bind("<Leave>", self._leave)
@@ -80,43 +70,6 @@ class PetPanel(tk.Canvas):
         self.bind("<Shift-Tab>", self._tab)
         self.bind("<space>", self._activate)
         self.bind("<Return>", self._activate)
-
-    def _portrait(self, path, size):
-        try:
-            with Image.open(path) as source:
-                im = source.convert("RGBA")
-                im.thumbnail((size, size), Image.Resampling.LANCZOS)
-                return ImageTk.PhotoImage(im, master=self)
-        except OSError:
-            return None
-
-    def _icon(self, glyph, color):
-        # Avoid Tk's system-wide font fallback search for each emoji.
-        key = glyph, color
-        if key not in self.icons:
-            im = Image.new("RGBA", (24, 24))
-            draw = ImageDraw.Draw(im)
-            l, t, r, b = draw.textbbox((0, 0), glyph, font=self.emoji)
-            draw.text((12 - (l + r) // 2, 12 - (t + b) // 2), glyph, font=self.emoji, fill=color)
-            self.icons[key] = ImageTk.PhotoImage(im, master=self)
-        return self.icons[key]
-
-    def _text(self, x, y, text, color, font, anchor="center", width=None):
-        glyph, _, label = text.partition(" ")
-        icon = bool(label and len(glyph) == 1 and ord(glyph) >= 0x2000 and self.emoji)
-        if icon:
-            text = label
-        # Physical layout uses pixels. Cap the font on very high DPI monitors.
-        font = (font[0], -(font[1] + 6), *font[2:])
-        item = self.create_text(x, y, text=text, fill=color, font=font, anchor=anchor)
-        left, _, right, _ = self.bbox(item)
-        if width and right - left > width - 4:
-            self.itemconfigure(item, font=(font[0], min(-10, font[1] + 2), *font[2:]))
-            left, _, right, _ = self.bbox(item)
-        if icon and (not width or right - left + 26 <= width):
-            dx = 24 if anchor == "w" else 12
-            self.move(item, dx, 0)
-            self.create_image(left + dx - 13, y, image=self._icon(glyph, color))
 
     def _hit(self, event):
         for action in reversed(self.bounds):
@@ -188,6 +141,57 @@ class PetPanel(tk.Canvas):
         if self.focused in self.bounds:
             self.focused.invoke()
         return "break"
+
+class PetPanel(ButtonCanvas):
+    def __init__(self, parent, app):
+        super().__init__(parent, app, "pet")
+        self._redraw_id = None
+        self._right_id = None
+        self.icons = {}
+        try:
+            self.emoji = ImageFont.truetype("seguiemj.ttf", 16)
+        except OSError:
+            self.emoji = None
+        art = character_art(self)
+        self.qingxue = art.get(("qingxue", 112)) or self._portrait(app.pet_assets["qingxue"], 106)
+        self.qianxiao = art.get(("qianxiao", 112)) or self._portrait(app.pet_assets["qianxiao"], 96)
+
+    def _portrait(self, path, size):
+        try:
+            with Image.open(path) as source:
+                im = source.convert("RGBA")
+                im.thumbnail((size, size), Image.Resampling.LANCZOS)
+                return ImageTk.PhotoImage(im, master=self)
+        except OSError:
+            return None
+
+    def _icon(self, glyph, color):
+        # Avoid Tk's system-wide font fallback search for each emoji.
+        key = glyph, color
+        if key not in self.icons:
+            im = Image.new("RGBA", (24, 24))
+            draw = ImageDraw.Draw(im)
+            l, t, r, b = draw.textbbox((0, 0), glyph, font=self.emoji)
+            draw.text((12 - (l + r) // 2, 12 - (t + b) // 2), glyph, font=self.emoji, fill=color)
+            self.icons[key] = ImageTk.PhotoImage(im, master=self)
+        return self.icons[key]
+
+    def _text(self, x, y, text, color, font, anchor="center", width=None):
+        glyph, _, label = text.partition(" ")
+        icon = bool(label and len(glyph) == 1 and ord(glyph) >= 0x2000 and self.emoji)
+        if icon:
+            text = label
+        # Physical layout uses pixels. Cap the font on very high DPI monitors.
+        font = (font[0], -(font[1] + 6), *font[2:])
+        item = self.create_text(x, y, text=text, fill=color, font=font, anchor=anchor)
+        left, _, right, _ = self.bbox(item)
+        if width and right - left > width - 4:
+            self.itemconfigure(item, font=(font[0], min(-10, font[1] + 2), *font[2:]))
+            left, _, right, _ = self.bbox(item)
+        if icon and (not width or right - left + 26 <= width):
+            dx = 24 if anchor == "w" else 12
+            self.move(item, dx, 0)
+            self.create_image(left + dx - 13, y, image=self._icon(glyph, color))
 
     def invalidate(self, event=None):
         if self._right_id is not None:

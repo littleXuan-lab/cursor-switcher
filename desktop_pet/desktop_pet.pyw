@@ -1783,6 +1783,22 @@ class DesktopPetApp:
         user32.SetWindowPos(self.hwnd, z, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
 
     def _handle_command(self, cmd: int):
+        # DeskVibe life events are transient in both desk and patrol views.
+        if 5001 <= cmd <= 5005:
+            state, expression, line = {
+                5001: ("waving", "wink", "再摸一下就好啦。"),
+                5002: ("working", "focus", "开工！一会儿见。"),
+                5003: ("jumping", "happy", "领到工资啦！"),
+                5004: ("waving", "happy", "好吃！元气恢复～"),
+                5005: ("jumping", "wink", "这份礼物我会珍藏的！"),
+            }[cmd]
+            if not self._is_desk_view():
+                self.set_state(state, 3.0)
+            else:
+                self.desk_expr_override = expression
+                self.desk_expr_until = time.perf_counter() + 2.5
+            self.show_bubble(line, 2.8)
+            return
         if cmd == IDM_STATE_IDLE:
             self.set_state("idle", 12.0)
         elif cmd == IDM_STATE_WAVE:

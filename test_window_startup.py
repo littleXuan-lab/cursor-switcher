@@ -2,11 +2,13 @@
 
 import ctypes
 import gc
+import tempfile
 import time
 import unittest
 from unittest.mock import patch
 
 import app
+import pet_life
 
 
 class WindowStartupTest(unittest.TestCase):
@@ -43,6 +45,58 @@ class WindowStartupTest(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.025)
 
+    def test_life_page_shares_selection_and_keeps_accounts_separate(self):
+        ui = self.ui
+        self.settle()
+        now = [1000]
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.object(app.pb, "life_reaction") as notify,
+              patch.object(app.ce, "apply_cursor_mapping") as apply_cursor):
+            store = pet_life.LifeStore(directory + "/test.db", lambda: now[0])
+            ui._select_pet("qianxiao")
+            with patch("life_panel.LifeStore", return_value=store):
+                ui._nav_btns["life"].invoke()
+            self.settle()
+            panel = ui.life
+
+            def click(*uid):
+                button = panel.buttons[uid]
+                x, y, r, b = panel.bounds[button]
+                for event in ("<ButtonPress-1>", "<ButtonRelease-1>"):
+                    panel.event_generate(event, x=int((x+r)/2), y=int((y+b)/2))
+                self.settle()
+
+            for geometry in ("1100x740", "1280x840"):
+                ui.geometry(geometry + "+5000+5000")
+                self.settle()
+                self.assertEqual(len(panel.bounds), 18)
+                for x, y, r, b in panel.bounds.values():
+                    self.assertTrue(0 <= x < r <= panel.winfo_width())
+                    self.assertTrue(0 <= y < b <= panel.winfo_height())
+            click("qianxiao", "start", "bakery")
+            click("qianxiao", "buy", "milk")
+            click("qianxiao", "use", "milk")
+            notify.assert_called_with("qianxiao", "eat")
+            click("select", "qingxue")
+            panel.buttons["qianxiao", "buy", "milk"].invoke()
+            ui._switch_view("pet")
+            self.settle()
+            self.assertEqual(ui.control_pet, "qingxue")
+            self.assertEqual(len(ui.combo_buttons), 7)
+            now[0] += 30
+            ui._switch_view("life")
+            self.settle()
+            self.assertTrue(ui._nav_btns["life"].dot)
+            click("select", "qianxiao")
+            click("qianxiao", "claim", "bakery")
+            self.assertFalse(ui._nav_btns["life"].dot)
+            self.assertIs(ui.life, panel)
+            notify.assert_called_with("qianxiao", "claim")
+            p = store.read()
+            self.assertEqual((p["qianxiao"].love, p["qianxiao"].coins, p["qianxiao"].energy), (5, 57, 100))
+            self.assertEqual((p["qingxue"].love, p["qingxue"].coins), (0, 60))
+            apply_cursor.assert_not_called()
+
     def test_character_art_and_compact_controls(self):
         ui = self.ui
         self.settle()
@@ -58,7 +112,11 @@ class WindowStartupTest(unittest.TestCase):
         ui.geometry("1100x740+5000+5000")
         self.settle()
         self.assertIsNotNone(card.narrow_previews)
+        # Complete the independent shop preload before checking every Pillow open.
+        ui._prepare_life()
+        self.assertIn(("milk", 104), ui.life_images)
         with patch("ui_style.Image.open", side_effect=AssertionError("art decoded again")):
+            ui._prepare_life()
             ui._switch_view("pet")
             for key, accent in (("qingxue", app.PRIMARY), ("qianxiao", app.ROSE)):
                 ui._select_pet(key)

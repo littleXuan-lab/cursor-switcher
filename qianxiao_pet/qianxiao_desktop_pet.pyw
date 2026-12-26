@@ -863,6 +863,22 @@ class QianxiaoPetApp(PatrolMixin):
         self.show_bubble("千筱要去散步啦～" if full else "回来陪你敲键盘啦～", 2.2)
 
     def _handle_command(self, cmd: int):
+        # DeskVibe life events are transient in both desk and patrol views.
+        if 5001 <= cmd <= 5005:
+            state, expression, line = {
+                5001: ("waving", "wink", "嘿嘿，最喜欢摸头啦～"),
+                5002: ("working", "focus", "千筱去打工啦！"),
+                5003: ("jumping", "happy", "发工资啦，辛苦没有白费！"),
+                5004: ("waving", "happy", "啊呜～还想再来一口！"),
+                5005: ("jumping", "wink", "送给千筱的吗？好开心！"),
+            }[cmd]
+            if self.roaming:
+                self.set_state(state, 3.0)
+            else:
+                self.desk_expr_override = expression
+                self.desk_expr_until = time.perf_counter() + 2.5
+            self.show_bubble(line, 2.8)
+            return
         if cmd in (IDM_VIEW_FULL_PET, IDM_VIEW_BONGO_DESK):
             self._set_view(cmd == IDM_VIEW_FULL_PET)
             self._save_config()

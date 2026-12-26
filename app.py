@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import sqlite3
 import subprocess
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
@@ -19,6 +20,7 @@ from PIL import ImageTk
 
 import cursor_engine as ce
 import pet_bridge as pb
+from pet_life import NAMES as PET_NAMES
 from pet_panel import PanelButton, PetPanel
 from theme_generator import ensure_builtin_themes
 from ui_style import (
@@ -71,7 +73,6 @@ CATEGORIES = {
 
 # Only the two built-in character themes have a matching desktop pet.
 PET_THEMES = {"builtin_01_qingxue": "qingxue", "builtin_02_qianxiao": "qianxiao"}
-PET_NAMES = {"qingxue": "顾晴雪", "qianxiao": "千筱"}
 
 
 def enable_hidpi() -> None:
@@ -109,7 +110,7 @@ class CursorSwitcherApp(tk.Tk):
         self.active_theme_id: Optional[str] = None
         self.current_category: str = "all"
         self.current_size_px: int = 32
-        self.current_view: str = "cursor"  # "cursor" | "pet"
+        self.current_view: str = "cursor"  # "cursor" | "pet" | "life"
 
         # 缓存 PhotoImage 避免被 GC 回收
         self._photo_cache: Dict[str, ImageTk.PhotoImage] = {}
@@ -260,21 +261,23 @@ class CursorSwitcherApp(tk.Tk):
         header = SkyHeader(self)
         header.pack(fill="x")
         self._nav_btns = {}
-        for key, name, glyph in (("cursor", "鼠标样式", "cursor"), ("pet", "桌面宠物", "paw")):
+        x = 15
+        for key, name, width in (("cursor", "鼠标样式", 96), ("pet", "桌面宠物", 96), ("life", "养成", 82)):
             nav = Action(
                 header,
                 name,
                 partial(self._switch_view, key),
-                134,
+                width,
                 42,
                 base=SKY,
-                glyph=glyph,
+                glyph="heart" if key == "life" else None,
                 fill="white",
                 weight=True,
-                size=16,
+                size=15,
                 nav=True,
             )
-            nav.place(x=24 + 141 * len(self._nav_btns), y=70)
+            nav.place(x=x, y=70)
+            x += width + 5
             self._nav_btns[key] = nav
 
         self.import_btn = Action(
@@ -323,6 +326,7 @@ class CursorSwitcherApp(tk.Tk):
         self.footer_hint.pack(side="right", padx=24)
         self.page_host = tk.Frame(self, bg=BG)
         self.page_host.pack(fill="both", expand=True)
+        self.life_page = self._make_page("life")
         self.cursor_page = self._make_page("cursor")
         self.cursor_page.place(x=0, y=0, relwidth=1, relheight=1)
         self.inspector = tk.Canvas(self.cursor_page, bg=BG, width=396, bd=0, highlightthickness=0)
@@ -401,6 +405,9 @@ class CursorSwitcherApp(tk.Tk):
         )
         self.canvas.bind("<Configure>", self._on_canvas_resize)
         self.bind_all("<MouseWheel>", self._on_mousewheel)
+        self.life = None
+        self.life_images = {}
+        self.after(1500, self._prepare_life)
         self.pet_page = self._make_page("pet")
         self._init_pet_state()
         self._update_nav_styles()
@@ -1025,9 +1032,40 @@ class CursorSwitcherApp(tk.Tk):
         self.pet_page.lower(self.cursor_page)
         self.pet_page.place(x=0, y=0, relwidth=1, relheight=1)
 
+    def _prepare_life(self):
+        if self.life is not None or self.life_images or not self._presented:
+            return
+        from life_panel import illustrations
+        from pet_life import SAVE, LifeStore
+
+        self.life_images = illustrations(self)
+        if SAVE.exists():
+            try:
+                store = LifeStore()
+                due = [p.due for p in store.read().values() if p.job]
+            except (sqlite3.Error, OSError, ValueError, TypeError):
+                return  # Opening the tab reports the error and permits a retry.
+            if due:
+                delay = max(0, min(due) - store.clock())
+                self.after(min(2_147_483_647, int(delay * 1000) + 1), self._mark_payday)
+
+    def _mark_payday(self):
+        if self.life is None:
+            self._nav_btns["life"].set(dot=True)
+
     def _switch_view(self, view: str) -> None:
         if view == self.current_view:
             return
+        if view == "life" and self.life is None:
+            from life_panel import LifePanel
+
+            try:
+                self.life = LifePanel(self.life_page, self)
+            except (sqlite3.Error, OSError, ValueError, TypeError):
+                self._set_status("⚠ 养成存档无法打开，请检查本地存储权限或稍后重试。")
+                return
+            self.life.pack(fill="both", expand=True)
+            self.life_page.place(x=0, y=0, relwidth=1, relheight=1)
         if view == "pet":
             if self._pet_timer is not None:
                 self.after_cancel(self._pet_timer)
@@ -1046,6 +1084,9 @@ class CursorSwitcherApp(tk.Tk):
         if view == "cursor":
             self.cursor_page.tkraise()
             self._schedule_cards()
+        elif view == "life":
+            self.life_page.tkraise()
+            self.life.refresh()
         else:
             self.pet_page.tkraise()
             self._refresh_pet_ui()
@@ -1054,11 +1095,12 @@ class CursorSwitcherApp(tk.Tk):
         for key, btn in self._nav_btns.items():
             on = key == self.current_view
             btn.set(selected=on, ink=PRIMARY if on else SUB)
-        self.footer_hint.configure(
-            text="双击卡片应用光标     ·     Ctrl + F 搜索主题"
-            if self.current_view == "cursor"
-            else "点击角色卡片切换控制对象"
-        )
+        hints = {
+            "cursor": "双击卡片应用光标     ·     Ctrl + F 搜索主题",
+            "pet": "点击角色卡片切换控制对象",
+            "life": "离线也计时     ·     完工后点击领取薪酬",
+        }
+        self.footer_hint.configure(text=hints[self.current_view])
 
     def _on_header_pet_click(self) -> None:
         self._switch_view("pet")
@@ -1163,6 +1205,9 @@ class CursorSwitcherApp(tk.Tk):
             self.control_pet = pet
             if self._pet_ready:
                 self._show_pet_controls()
+            if self.current_view == "life":
+                self.life.refresh()
+                self._set_status(f"正在陪伴{PET_NAMES[pet]}，金币和背包由她单独保管。")
             if self.current_view == "pet":
                 self._set_status(f"当前控制{PET_NAMES[pet]}，联动套装和右侧设置已同步切换。")
         self._refresh_pet_ui()
