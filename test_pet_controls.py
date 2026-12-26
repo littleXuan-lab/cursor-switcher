@@ -28,8 +28,8 @@ class PetControlsTest(unittest.TestCase):
             stub.start()
             self.addCleanup(stub.stop)
         configs = {
-            "qingxue": dict(pet_view="bongo_desk", outfit_id="maid", scale=1, desk_skin="midnight"),
-            "qianxiao": dict(pet_view="full_pet", outfit_id="berry_maid", scale=1.25, desk_skin="ice"),
+            "qingxue": {"pet_view": "bongo_desk", "outfit_id": "maid", "scale": 1, "desk_skin": "midnight"},
+            "qianxiao": {"pet_view": "full_pet", "outfit_id": "berry_maid", "scale": 1.25, "desk_skin": "ice"},
         }
         cfg = patch.object(pb, "read_pet_config", side_effect=configs.__getitem__)
         cfg.start()
@@ -119,6 +119,51 @@ class PetControlsTest(unittest.TestCase):
             self.assertEqual(send.call_args_list, [call(2041), call(2032)])
         ui._select_pet("qianxiao")
         self.assertIs(original, ui._outfit_btns["pink_coat"])
+
+    def test_click_targets_after_resize_and_switch(self):
+        ui = self.ui
+        ui.geometry("1100x600+5000+5000")
+        ui.pet_page.pack(fill="both", expand=True)
+        ui.deiconify()
+        ui.update()
+        panel = ui.panel
+
+        def click(button):
+            x, y, r, b = panel.bounds[button]
+            self.assertTrue(0 <= x < r <= panel.winfo_width())
+            self.assertTrue(0 <= y < b <= panel.winfo_height())
+            for event in ("<ButtonPress-1>", "<ButtonRelease-1>"):
+                panel.event_generate(event, x=int((x+r)/2), y=int((y+b)/2))
+            self.wait_for_result()
+            ui.update()
+
+        # Exercise the actual hit regions, including the overlapping character cards.
+        click(ui.qianxiao_modes["full_pet"])
+        click(ui._outfit_btns["pink_coat"])
+        click(ui._action_btns[pb.IDM_PATROL_NOW])
+        click(ui._toggle_btns["eye_tracking"])
+        self.assertEqual(ui.control_pet, "qianxiao")
+        self.assertEqual(self.post.call_args_list, [
+            call(102, pb.WM_COMMAND, cmd, 0) for cmd in (2022, 2041, 1008, 2002)
+        ])
+        with patch.object(tk.Menu, "tk_popup") as popup:
+            click(ui.more)
+            popup.assert_called_once()
+        ui.geometry("1280x700+5000+5000")
+        ui.update()
+        click(ui._pet_view_btns["bongo_desk"])
+        click(ui._skin_btns["ice"])
+        self.assertEqual(ui.control_pet, "qingxue")
+        self.assertEqual(self.post.call_args_list[-2:], [
+            call(101, pb.WM_COMMAND, 2021, 0), call(101, pb.WM_COMMAND, 2031, 0)
+        ])
+        with patch.object(ui, "_apply_theme", return_value=False) as apply_theme:
+            ui.themes = [app.ce.CursorTheme(item["cursor_id"], "Test", "", "builtin")
+                         for item in pb.THEME_COMBOS]
+            for idx, (button, _) in enumerate(ui.combo_buttons):
+                click(button)
+                apply_theme.assert_called_with(ui.themes[idx])
+            self.assertEqual(apply_theme.call_count, len(ui.combo_buttons))
 
     def test_all_right_panel_commands(self):
         ui = self.ui

@@ -44,15 +44,33 @@ class WindowStartupTest(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.025)
 
+    def test_open_before_idle_preparation(self):
+        ui = self.ui
+        self.assertFalse(ui._pet_ready)
+        ui._switch_view("pet")
+        self.settle()
+        self.assertIsNone(ui._pet_timer)
+        self.assertTrue(ui.panel.winfo_ismapped())
+        self.assertIn(ui._toggle_btns["eye_tracking"], ui.panel.bounds)
+
     def test_first_paint_restore_and_scroll(self):
         ui = self.ui
+        self.assertFalse(ui._pet_ready)
         self.assertEqual(float(ui.attributes("-alpha")), 0)
         self.settle()
         self.assertEqual(float(ui.attributes("-alpha")), 1)
         self.assertTrue(ui.grid_stage.winfo_ismapped())
         self.assertEqual(len(ui._role_images), 15)
         self.assertLess(len(ui._card_widgets), len(ui.themes))
-        self.assertFalse(ui._pet_ready)
+        deadline = time.monotonic() + 5
+        while not ui._pet_ready or ui._pet_timer is not None or ui.panel._right_id is not None:
+            self.assertLess(time.monotonic(), deadline)
+            ui.update()
+            time.sleep(0.025)
+        self.assertIs(ui.page_host.winfo_children()[-1], ui.cursor_page)
+        self.assertTrue(ui.panel.winfo_ismapped())
+        self.assertIn(ui._skin_btns["ice"], ui.panel.bounds)
+        panel = ui.panel
         ui.canvas.yview_moveto(1)
         self.settle()
         self.assertTrue(ui._card_widgets[ui.themes[-1].id].winfo_ismapped())
@@ -70,6 +88,7 @@ class WindowStartupTest(unittest.TestCase):
         ui._switch_view("pet")
         self.settle()
 
+        self.assertIs(ui.panel, panel)
         remaps = []
         ui.cursor_page.bind("<Map>", lambda e: remaps.append(e.widget), add=True)
         ui.cursor_page.bind("<Unmap>", lambda e: remaps.append(e.widget), add=True)
@@ -96,7 +115,7 @@ class WindowStartupTest(unittest.TestCase):
         ui.deiconify()
         self.settle()
         self.assertEqual(float(ui.attributes("-alpha")), 1)
-        self.assertTrue(ui._outfit_btns["pink_coat"].winfo_ismapped())
+        self.assertIn(ui._outfit_btns["pink_coat"], ui.panel.bounds)
         self.assertEqual(ui.control_pet, "qianxiao")
 
 
