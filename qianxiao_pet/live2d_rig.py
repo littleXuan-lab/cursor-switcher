@@ -11,6 +11,9 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
+# A few hundred pixels per side. Thread dispatch costs more than the small warps.
+cv2.setNumThreads(1)
+
 RIG_N = 360  # Master Live2D rig resolution
 
 # ---------------------------------------------------------------------------
@@ -36,11 +39,7 @@ OUTFIT_LEGACY_ALIAS = {}
 
 
 def to_premul_u8(rgba: np.ndarray) -> np.ndarray:
-    a = rgba[:, :, 3:4].astype(np.uint16)
-    pm = np.empty_like(rgba)
-    pm[:, :, :3] = ((rgba[:, :, :3].astype(np.uint16) * a + 127) // 255).astype(np.uint8)
-    pm[:, :, 3] = rgba[:, :, 3]
-    return pm
+    return cv2.cvtColor(rgba, cv2.COLOR_RGBA2mRGBA)
 
 
 def from_premul_u8(pm: np.ndarray) -> np.ndarray:
@@ -54,20 +53,17 @@ def from_premul_u8(pm: np.ndarray) -> np.ndarray:
 
 
 def premul_over_u8(dst_pm: np.ndarray, src_pm: np.ndarray):
-    """Blazing-fast integer premultiplied SRC_OVER composite: dst = src + dst * (255 - sa) // 255."""
-    sa = src_pm[:, :, 3]
-    # Fast sparse skip: find tight non-zero row slice (cuts 50-85% of pixels for head/arms/crystal/desk!)
-    row_any = np.any(sa, axis=1)
-    if not np.any(row_any):
+    """Composite premultiplied RGBA in place, including the destination alpha."""
+    if not src_pm.size:
         return
-    r0 = int(np.argmax(row_any))
-    r1 = len(row_any) - int(np.argmax(row_any[::-1]))
-    s_sub = src_pm[r0:r1]
-    d_sub = dst_pm[r0:r1]
-    inv_a = (255 - s_sub[:, :, 3:4]).astype(np.uint16)
-    res = s_sub.astype(np.uint16) + ((d_sub.astype(np.uint16) * inv_a + 127) // 255)
-    np.minimum(res, 255, out=res)
-    dst_pm[r0:r1] = res.astype(np.uint8)
+    alpha = cv2.extractChannel(src_pm, 3)
+    x, y, w, h = cv2.boundingRect(alpha)
+    if not w:
+        return
+    dst = dst_pm[y:y+h, x:x+w]
+    inv = cv2.bitwise_not(alpha[y:y+h, x:x+w])
+    cv2.multiply(dst, cv2.merge([inv] * 4), dst=dst, scale=1.0 / 255)
+    cv2.add(dst, src_pm[y:y+h, x:x+w], dst=dst)
 
 
 def warp_affine_pm(pm_u8: np.ndarray, M: np.ndarray, dsize) -> np.ndarray:
@@ -136,7 +132,8 @@ def warp_hair_wave_pm(pm_u8: np.ndarray, xx: np.ndarray, yy: np.ndarray, sway_px
     bun_t = np.clip((48.0 * sc - uy) * (1.0 / (48.0 * sc)), 0.0, 1.0)
     wave -= (sway_px * 0.45) * (bun_t * bun_t)
 
-    return cv2.remap(pm_u8, (ux - wave).astype(np.float32), uy.astype(np.float32),
+    ux -= wave
+    return cv2.remap(pm_u8, ux, uy,
                      interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0))
 
 
@@ -361,14 +358,16 @@ class Live2DCharacterRig:
 
     def _rebuild_scaled(self):
         n = self.work_size
+        self._rest_face = None
         self.sc = n / float(RIG_N)
         torso_o, arms_o, bh, head, anchors_o = self._outfit_cache[self.outfit_id]
         self.cur_limb_anchors = anchors_o
 
         # Pre-allocate grid & premultiplied uint8 caches for blazing 60fps!
         yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
-        self._grid_xx = xx
-        self._grid_yy = yy
+        # Broadcast two coordinate vectors instead of transforming two dense grids.
+        self._grid_xx = xx[:1, :].copy()
+        self._grid_yy = yy[:, :1].copy()
         self._glow_ramp = np.clip((np.linspace(0.0, 1.0, n, dtype=np.float32)[:, None] - 0.32) / 0.55, 0.0, 1.0)
 
         self.s_back_hair_pm = to_premul_u8(self._scale_rgba(bh, n))
@@ -415,6 +414,16 @@ class Live2DCharacterRig:
             moved[~sclera_roi] = 0
             premul_over_u8(face_sub, moved)
 
+        # Cache only the neutral overlay. The irises above still follow the
+        # pointer, and blinking, speech and expressions still render every frame.
+        phys = self.phys
+        resting = (mood_expr == "calm" and min(phys.eye_open_L, phys.eye_open_R) >= 0.98
+                   and phys.mouth_open <= 0.22)
+        blush = round(min(1.0, (phys.blush - 0.15) * 1.1) * 92) if phys.blush > 0.18 else 0
+        if resting and self._rest_face is not None and self._rest_face[0] == blush:
+            premul_over_u8(face_sub, self._rest_face[1])
+            return out
+
         # 2. Continuous 60fps Eyelids, Blush & Dynamic Mouth strictly inside tight (rw x rh) face ROI!
         sc *= 3
         fx0 *= 3
@@ -449,12 +458,11 @@ class Live2DCharacterRig:
                 oy_end = lid_y - 1.8 * sc
                 d.line([pts[0 if side_s < 0 else -1], (ox_end, oy_end)], fill=ink, width=max(2, int(round(2.4 * sc))))
 
-        if self.phys.blush > 0.18:
-            ba = int(round(min(1.0, (self.phys.blush - 0.15) * 1.1) * 92))
+        if blush:
             for bx_raw in (134.0, 226.0):
                 bcx, bcy = bx_raw * sc - fx0, 169.0 * sc - fy0
                 rx, ry = 13.5 * sc, 6.2 * sc
-                d.ellipse([bcx - rx, bcy - ry, bcx + rx, bcy + ry], fill=(255, 134, 152, ba))
+                d.ellipse([bcx - rx, bcy - ry, bcx + rx, bcy + ry], fill=(255, 134, 152, blush))
 
         mcx, mcy = 180.0 * sc - fx0, 181.5 * sc - fy0
         m_open = self.phys.mouth_open
@@ -473,6 +481,8 @@ class Live2DCharacterRig:
             d.arc([mcx - mw, mcy - 1.5 * sc, mcx + mw, mcy + 5.5 * sc], start=20, end=160, fill=ink, width=max(1, int(round(1.8 * sc))))
 
         ov_pm = to_premul_u8(np.array(ov.resize((rw,rh), Image.Resampling.LANCZOS)))
+        if resting:
+            self._rest_face = (blush, ov_pm)
         premul_over_u8(face_sub, ov_pm)
         return out
 

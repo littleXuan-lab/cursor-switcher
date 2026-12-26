@@ -744,6 +744,9 @@ class QianxiaoPetApp(PatrolMixin):
         clicking_now = self.prev_lmb or self.prev_rmb or (now < self.lmb_glow_until) or (now < self.rmb_glow_until)
 
         self.bongo_desk.step_physics(dt, now, look_tx, look_ty, kps, talking, forced_expr, clicking=clicking_now)
+        active = moved or self.dragging or clicking_now or kps > 0 or bool(self.bubble_text or forced_expr)
+        if not self.bongo_desk.should_draw(now, active):
+            return
         bgra_bytes = self.bongo_desk.render_bgra_bytes(
             now=now,
             key_glow=self.desk_key_glow,

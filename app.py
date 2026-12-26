@@ -6,6 +6,8 @@ Windows 桌面美化二合一工具：25 套鼠标主题一键秒换 + 内置 60
 from __future__ import annotations
 
 import ctypes
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import os
 import subprocess
 import sys
@@ -589,6 +591,12 @@ class CursorSwitcherApp(tk.Tk):
         opensource = [t for t in disk_themes if t.category == "opensource"]
         custom = [t for t in disk_themes if t.category == "custom"]
         system = ce.get_system_themes()
+        # Rebuild bindings only after the actual theme list changes.
+        for child in self.cards_frame.winfo_children():
+            child.destroy()
+        self._card_widgets.clear()
+        self._card_status = {}
+        self._empty_card = None
         self.themes = featured_oc + opensource + other_builtin + custom + system
         self._detect_active_theme()
         self._update_tab_counts()
@@ -674,7 +682,7 @@ class CursorSwitcherApp(tk.Tk):
         self.canvas.itemconfigure(self._canvas_window, width=event.width)
         # 根据宽度动态调整列数（空间充裕时 3 列，默认 2 列避免卡片拥挤）
         cols = 3 if event.width >= 960 else 2
-        if getattr(self, "_grid_cols", None) != cols:
+        if getattr(self, "_grid_cols", 2) != cols:
             self._grid_cols = cols
             self._render_cards()
 
@@ -686,9 +694,11 @@ class CursorSwitcherApp(tk.Tk):
             self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
 
     def _render_cards(self) -> None:
-        for child in self.cards_frame.winfo_children():
-            child.destroy()
-        self._card_widgets.clear()
+        if self._empty_card is not None:
+            self._empty_card.destroy()
+            self._empty_card = None
+        for card in self._card_widgets.values():
+            card.grid_remove()
 
         if self.current_category == "all":
             self.filtered_themes = list(self.themes)
@@ -698,8 +708,8 @@ class CursorSwitcherApp(tk.Tk):
             ]
 
         cols = getattr(self, "_grid_cols", 2)
-        for c in range(cols):
-            self.cards_frame.grid_columnconfigure(c, weight=1, uniform="card")
+        for c in range(3):
+            self.cards_frame.grid_columnconfigure(c, weight=int(c < cols), uniform="card" if c < cols else "")
 
         if not self.filtered_themes:
             empty = tk.Label(
@@ -710,6 +720,7 @@ class CursorSwitcherApp(tk.Tk):
                 bg=BG_APP,
                 pady=60,
             )
+            self._empty_card = empty
             empty.grid(row=0, column=0, columnspan=cols, sticky="ew")
             return
 
@@ -722,8 +733,10 @@ class CursorSwitcherApp(tk.Tk):
 
         for idx, theme in enumerate(self.filtered_themes):
             r, c = divmod(idx, cols)
+            if theme.id in self._card_widgets:
+                self._card_widgets[theme.id].grid(row=r, column=c)
+                continue
             is_selected = self.selected_theme is not None and self.selected_theme.id == theme.id
-            is_active = self.active_theme_id == theme.id
 
             card = tk.Frame(
                 self.cards_frame,
@@ -769,28 +782,8 @@ class CursorSwitcherApp(tk.Tk):
             )
             name_lbl.pack(side="left")
 
-            if is_active:
-                badge = tk.Label(
-                    meta_row,
-                    text="✓ 使用中",
-                    font=(FONT_FAMILY, 8, "bold"),
-                    fg="#047857",
-                    bg=SUCCESS_BG,
-                    padx=7,
-                    pady=1,
-                )
-                badge.pack(side="right")
-            else:
-                badge = tk.Label(
-                    meta_row,
-                    text=cat_zh.get(theme.category, "主题"),
-                    font=(FONT_FAMILY, 8),
-                    fg=TEXT_MUTED,
-                    bg=BG_SUBTLE,
-                    padx=7,
-                    pady=1,
-                )
-                badge.pack(side="right")
+            badge = tk.Label(meta_row, padx=7, pady=1)
+            badge.pack(side="right")
 
             desc_lbl = tk.Label(
                 card,
@@ -810,10 +803,6 @@ class CursorSwitcherApp(tk.Tk):
 
             apply_btn = tk.Button(
                 btn_row,
-                text="✓ 当前已应用（再次应用）" if is_active else "一键应用",
-                font=(FONT_FAMILY, 9, "bold" if not is_active else "normal"),
-                bg=SUCCESS_BG if is_active else theme.accent,
-                fg="#047857" if is_active else "#ffffff",
                 activebackground=PRIMARY_HOVER,
                 activeforeground="#ffffff",
                 relief="flat",
@@ -823,7 +812,6 @@ class CursorSwitcherApp(tk.Tk):
                 command=lambda t=theme: self._apply_theme(t),
             )
             if theme.id in PET_THEMES:
-                apply_btn.configure(text="仅换光标", bg=BG_SUBTLE, fg=TEXT_SECONDARY)
                 apply_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
                 tk.Button(
                     btn_row, text="光标 + 巡逻", font=(FONT_FAMILY, 9, "bold"),
@@ -834,8 +822,32 @@ class CursorSwitcherApp(tk.Tk):
             else:
                 apply_btn.pack(fill="x")
 
+            self._card_status[theme.id] = (badge, apply_btn, cat_zh.get(theme.category, "主题"), theme.accent)
+            self._update_card_status(theme.id)
             for w in (card, stage, icons_row, meta_row, name_lbl, badge, desc_lbl):
                 self._bind_card_events(w, theme)
+
+    def _update_card_status(self, theme_id):
+        if theme_id not in self._card_status:
+            return
+        badge, button, category, accent = self._card_status[theme_id]
+        active = self.active_theme_id == theme_id
+        badge.configure(text="✓ 使用中" if active else category,
+                        font=(FONT_FAMILY, 8, "bold" if active else "normal"),
+                        fg="#047857" if active else TEXT_MUTED, bg=SUCCESS_BG if active else BG_SUBTLE)
+        button.configure(font=(FONT_FAMILY, 9, "normal" if active else "bold"))
+        if theme_id in PET_THEMES:
+            button.configure(text="仅换光标", bg=BG_SUBTLE, fg=TEXT_SECONDARY)
+        else:
+            button.configure(text="✓ 当前已应用（再次应用）" if active else "一键应用",
+                             bg=SUCCESS_BG if active else accent, fg="#047857" if active else "#ffffff")
+
+    def _refresh_active_theme(self):
+        previous = self.active_theme_id
+        self._detect_active_theme()
+        if previous != self.active_theme_id:
+            self._update_card_status(previous)
+            self._update_card_status(self.active_theme_id)
 
     def _bind_card_events(self, widget: tk.Widget, theme: ce.CursorTheme) -> None:
         widget.bind("<Button-1>", lambda _e, t=theme: self._select_theme(t))
@@ -937,17 +949,14 @@ class CursorSwitcherApp(tk.Tk):
         # Avoid applying a preset outfit or desk skin when only changing view.
         patrol = mode == "full_pet"
         commands = [pb.IDM_VIEW_FULL_PET, pb.IDM_PATROL_NOW] if patrol else [pb.IDM_VIEW_BONGO_DESK]
-        if theme.id == "builtin_02_qianxiao":
-            ok = pb.control_qianxiao(*commands)
-        else:
-            ok = pb.send_pet_commands(commands, auto_start=True)
-        name = PET_NAMES[PET_THEMES[theme.id]]
-        if ok:
-            label = "全身巡逻" if patrol else "敲键盘桌台"
-            self._set_status(f"已应用「{theme.name}」并为{name}开启{label}。在「桌面宠物」里可以换装或关闭。")
-        else:
-            self._set_status(f"已应用「{theme.name}」，但{name}未响应。请在「桌面宠物」里检查运行状态。")
-        self.after(350, self._refresh_pet_ui)
+        target = PET_THEMES[theme.id]
+        name = PET_NAMES[target]
+        label = "全身巡逻" if patrol else "敲键盘桌台"
+        self._queue_pet_job(
+            target, self._pet_operation(target, commands),
+            f"已应用「{theme.name}」并为{name}开启{label}。在「桌面宠物」里可以换装或关闭。",
+            f"已应用「{theme.name}」，但{name}未响应。请在「桌面宠物」里检查运行状态。",
+        )
 
     def _apply_theme(self, theme: ce.CursorTheme) -> bool:
         self._select_theme(theme)
@@ -962,10 +971,7 @@ class CursorSwitcherApp(tk.Tk):
                 self._set_status(f"✅ 已立即应用「{theme.name}」鼠标样式！移动鼠标即可体验。")
             else:
                 self._set_status(f"⚠️ 已写入「{theme.name}」，但系统广播返回异常，请检查权限。")
-            previous = self.active_theme_id
-            self._detect_active_theme()
-            if self.active_theme_id != previous:
-                self._render_cards()
+            self._refresh_active_theme()
             return bool(ok)
         except Exception as exc:
             messagebox.showerror("应用失败", f"切换鼠标样式时出错：\n{exc}")
@@ -1057,8 +1063,7 @@ class CursorSwitcherApp(tk.Tk):
     def _restore_win_default(self) -> None:
         try:
             ce.restore_windows_default(reset_size=True)
-            self._detect_active_theme()
-            self._render_cards()
+            self._refresh_active_theme()
             self._set_status("↩️ 已恢复 Windows 默认白色光标与标准尺寸。")
         except Exception as exc:
             messagebox.showerror("恢复失败", str(exc))
@@ -1066,8 +1071,7 @@ class CursorSwitcherApp(tk.Tk):
     def _restore_initial_backup(self) -> None:
         try:
             ce.restore_backup(BACKUP_FILE)
-            self._detect_active_theme()
-            self._render_cards()
+            self._refresh_active_theme()
             self._set_status("⏪ 已恢复为你首次启动本软件之前的原始鼠标样式。")
         except Exception as exc:
             messagebox.showerror("恢复备份失败", str(exc))
@@ -1094,6 +1098,7 @@ class CursorSwitcherApp(tk.Tk):
             self._set_status(f"🗑 已删除导入主题「{t.name}」。")
 
     def _set_status(self, msg: str) -> None:
+        self._latest_pet_job = None
         self.status_label.configure(text=msg)
 
     # ==========================================================================
@@ -1119,16 +1124,20 @@ class CursorSwitcherApp(tk.Tk):
                 btn.configure(bg=BG_SUBTLE, fg=TEXT_SECONDARY)
 
     def _on_header_pet_click(self) -> None:
-        if pb.is_pet_running():
-            self._switch_view("pet")
-            pb.wake_pet()
-            self._set_status("👋 已唤起桌面宠物，并打开桌宠控制台。")
+        self._switch_view("pet")
+        if self.control_pet == "qianxiao":
+            self._qianxiao_cmd()
+        elif pb.is_pet_running():
+            self._pet_wake()
         else:
             self._pet_start()
-            self._switch_view("pet")
 
     def _build_pet_page(self) -> None:
         self.control_pet = "qianxiao" if pb.qianxiao_hwnd() and not pb.is_pet_running() else "qingxue"
+        # Serialize commands per window. A cold launch must never block Tk or
+        # allow a later command to start a second copy of the same pet.
+        self._pet_workers = {key: ThreadPoolExecutor(max_workers=1) for key in PET_NAMES}
+        self._latest_pet_job = None
         self.pet_cards = {}
         wrap = tk.Frame(self.pet_page, bg=BG_APP)
         wrap.pack(fill="both", expand=True, padx=20, pady=16)
@@ -1401,7 +1410,7 @@ class CursorSwitcherApp(tk.Tk):
         # Selection must never start a pet or apply a cursor theme.
         if self.control_pet != pet:
             self.control_pet = pet
-            self._build_pet_controls()
+            self._show_pet_controls()
             if self.current_view == "pet":
                 self._set_status(f"当前控制{PET_NAMES[pet]}，右侧设置只对她生效。")
         self._refresh_pet_ui()
@@ -1409,29 +1418,43 @@ class CursorSwitcherApp(tk.Tk):
     def _fit_pet_controls(self, event=None) -> None:
         small = self.control_body.winfo_height() < 560
         narrow = self.control_body.winfo_width() < 625
-        for group in (self._outfit_btns, self._skin_btns, self._pet_scale_btns,
+        if getattr(self, "_control_size", None) == (small, narrow):
+            return
+        self._control_size = (small, narrow)
+        for group in (self._all_outfit_btns, self._skin_btns, self._pet_scale_btns,
                       self._action_btns, self._toggle_btns):
             for button in group.values():
                 button.configure(pady=0 if small else 4)
         for button, label in self._long_labels.items():
             button.configure(text=label.split(" ", 1)[-1] if narrow else label)
 
-    def _build_pet_controls(self) -> None:
-        right_col = self.control_body
-        for child in right_col.winfo_children():
-            child.destroy()
-        pet = self.control_pet
-        is_qianxiao = pet == "qianxiao"
+    def _show_pet_controls(self) -> None:
+        # Only the outfits and legacy launcher change layout between pets.
+        is_qianxiao = self.control_pet == "qianxiao"
         self.control_outfits = pb.QIANXIAO_OUTFITS if is_qianxiao else pb.OUTFITS
         skins = pb.QIANXIAO_SKINS if is_qianxiao else pb.DESK_SKINS
-        directory = pb.QIANXIAO_DIR if is_qianxiao else pb.PET_DIR
+        self._skin_commands = {key: cmd for key, _, cmd, _ in skins}
+        for button in self._outfit_btns.values():
+            button.grid_remove()
+        self._outfit_btns = {}
+        for idx, (oid, _, _, _) in enumerate(self.control_outfits):
+            button = self._all_outfit_btns[oid]
+            button.grid(row=idx // 4, column=idx % 4, sticky="ew", padx=3, pady=3)
+            self._outfit_btns[oid] = button
+        if is_qianxiao:
+            self._legacy_button.pack_forget()
+        else:
+            self._legacy_button.pack(side="right")
+
+    def _build_pet_controls(self) -> None:
+        right_col = self.control_body
         self._long_labels = {}
 
         outfit_grid = tk.Frame(right_col, bg=BG_SURFACE)
         outfit_grid.pack(fill="x", pady=(0, 6))
         self._outfit_btns: Dict[str, tk.Button] = {}
-        for idx, (oid, olabel, ocmd, ocolor) in enumerate(self.control_outfits):
-            r, c = divmod(idx, 4)
+        self._all_outfit_btns = {}
+        for oid, olabel, ocmd, _ in pb.OUTFITS + pb.QIANXIAO_OUTFITS:
             ob = tk.Button(
                 outfit_grid,
                 text=olabel,
@@ -1442,9 +1465,9 @@ class CursorSwitcherApp(tk.Tk):
                 cursor="hand2",
                 command=lambda cmd=ocmd, name=olabel: self._pet_cmd([cmd], f"换装 · {name}"),
             )
-            ob.grid(row=r, column=c, sticky="ew", padx=3, pady=3)
-            outfit_grid.grid_columnconfigure(c, weight=1, uniform="o_col")
-            self._outfit_btns[oid] = ob
+            self._all_outfit_btns[oid] = ob
+        for col in range(4):
+            outfit_grid.grid_columnconfigure(col, weight=1, uniform="o_col")
 
         # 手绘桌台皮肤
         tk.Label(
@@ -1458,7 +1481,7 @@ class CursorSwitcherApp(tk.Tk):
         skin_row = tk.Frame(right_col, bg=BG_SURFACE)
         skin_row.pack(fill="x", pady=(0, 6))
         self._skin_btns: Dict[str, tk.Button] = {}
-        for idx, (sid, slabel, scmd, _scol) in enumerate(skins):
+        for idx, (sid, slabel, _, _) in enumerate(pb.DESK_SKINS):
             sb = tk.Button(
                 skin_row,
                 text=slabel,
@@ -1467,7 +1490,7 @@ class CursorSwitcherApp(tk.Tk):
                 bd=0,
                 pady=5,
                 cursor="hand2",
-                command=lambda cmd=scmd, name=slabel: self._pet_cmd([cmd], f"🖥 桌台皮肤已切换：{name}"),
+                command=lambda key=sid, name=slabel: self._pet_cmd([self._skin_commands[key]], f"🖥 桌台皮肤已切换：{name}"),
             )
             sb.grid(row=0, column=idx, sticky="ew", padx=3)
             skin_row.grid_columnconfigure(idx, weight=1, uniform="s_col")
@@ -1575,14 +1598,11 @@ class CursorSwitcherApp(tk.Tk):
             padx=10,
             pady=4,
             cursor="hand2",
-            command=lambda: subprocess.Popen(["explorer", str(directory)]),
+            command=lambda: subprocess.Popen(["explorer", str(pb.QIANXIAO_DIR if self.control_pet == "qianxiao" else pb.PET_DIR)]),
         ).pack(side="left")
 
         self._fit_pet_controls()
-        # The optional legacy-instance switch only applies to Qingxue.
-        if is_qianxiao:
-            return
-        tk.Button(
+        self._legacy_button = tk.Button(
             foot_row,
             text="🔄 切换为内置版晴雪",
             font=(FONT_FAMILY, 8),
@@ -1594,7 +1614,8 @@ class CursorSwitcherApp(tk.Tk):
             pady=4,
             cursor="hand2",
             command=self._pet_restart_bundled,
-        ).pack(side="right")
+        )
+        self._show_pet_controls()
 
     def _build_qianxiao_card(self, parent: tk.Frame) -> None:
         card = tk.Frame(parent, bg=BG_SURFACE, highlightbackground=BORDER_COLOR,
@@ -1672,6 +1693,11 @@ class CursorSwitcherApp(tk.Tk):
     def _refresh_pet_ui(self) -> None:
         q_running = bool(pb.qianxiao_hwnd())
         configs = {key: pb.read_pet_config(key) for key in PET_NAMES}
+        running = pb.is_pet_running()
+        state = (self.control_pet, running, q_running, configs)
+        if state == getattr(self, "_last_pet_state", None):
+            return
+        self._last_pet_state = state
         for key, selector in self.pet_selectors.items():
             active = key == self.control_pet
             accent = "#be185d" if key == "qianxiao" else PRIMARY
@@ -1687,7 +1713,6 @@ class CursorSwitcherApp(tk.Tk):
                                       fg="#047857" if q_running else TEXT_MUTED)
         self.qianxiao_start.configure(text="唤起千筱" if q_running else "启动千筱")
         self.qianxiao_stop.configure(state="normal" if q_running else "disabled")
-        running = pb.is_pet_running()
         cfg = configs[self.control_pet]
 
         if running:
@@ -1740,53 +1765,64 @@ class CursorSwitcherApp(tk.Tk):
             else:
                 btn.configure(text=f"○ {tlbl}", bg=BG_SUBTLE, fg=TEXT_MUTED, font=(FONT_FAMILY, 9))
 
+    @staticmethod
+    def _pet_operation(target, commands):
+        # Capture the target and command IDs at click time, before selection changes.
+        if target == "qianxiao":
+            return partial(pb.control_qianxiao, *commands)
+        return partial(pb.send_pet_commands, list(commands), auto_start=True)
+
+    def _queue_pet_job(self, target, operation, success, failure):
+        self._set_status(f"正在连接{PET_NAMES[target]}…")
+        job = self._pet_workers[target].submit(operation)
+        self._latest_pet_job = job
+
+        def finish():
+            if not job.done():
+                self.after(35, finish)
+                return
+            # An old response must not overwrite a newer action or selection.
+            if self._latest_pet_job is job:
+                ok = job.exception() is None and job.result()
+                self._set_status(success if ok else failure)
+            self.after(320, self._refresh_pet_ui)
+
+        self.after(15, finish)
+
     def _pet_start(self) -> None:
         self._select_pet("qingxue")
         if not pb.is_pet_available():
             messagebox.showerror("缺少桌宠文件", f"未在 {pb.PET_DIR} 找到内置桌宠文件。")
             return
-        if pb.is_pet_running() and not pb.is_bundled_pet_responsive():
-            ok = pb.restart_with_bundled_pet()
-        else:
-            ok = pb.start_pet(wait_ready=True)
-        if ok:
-            self._set_status("🐾 桌面宠物已启动！拖动可自由摆放，右键也有快捷菜单。")
-        else:
-            self._set_status("⚠️ 桌宠启动超时，请检查是否已安装 numpy 与 opencv-python。")
-        self.after(250, self._refresh_pet_ui)
+
+        def start():
+            if pb.is_pet_running() and not pb.is_bundled_pet_responsive():
+                return pb.restart_with_bundled_pet()
+            return pb.start_pet(wait_ready=True)
+
+        self._queue_pet_job("qingxue", start, "🐾 晴雪已启动！拖动可自由摆放，右键也有快捷菜单。",
+                            "⚠️ 晴雪启动超时，请检查是否已安装 numpy 与 opencv-python。")
 
     def _pet_stop(self) -> None:
         self._select_pet("qingxue")
-        pb.stop_pet()
-        self._set_status("⏹ 已关闭桌面宠物。")
-        self.after(250, self._refresh_pet_ui)
+        self._queue_pet_job("qingxue", pb.stop_pet, "⏹ 已关闭晴雪。", "晴雪未能关闭。")
 
     def _pet_wake(self) -> None:
         self._select_pet("qingxue")
-        pb.wake_pet()
-        self._set_status("👋 已唤起桌面宠物！")
-        self.after(250, self._refresh_pet_ui)
+        self._queue_pet_job("qingxue", pb.wake_pet, "👋 已唤起晴雪！", "晴雪未响应。")
 
     def _pet_restart_bundled(self) -> None:
         self._select_pet("qingxue")
-        ok = pb.restart_with_bundled_pet()
-        if ok:
-            self._set_status("🔄 已切换运行内置版桌面宠物，所有联动遥控指令已就绪。")
-        else:
-            self._set_status("⚠️ 重启内置桌宠失败。")
-        self.after(300, self._refresh_pet_ui)
+        self._queue_pet_job("qingxue", pb.restart_with_bundled_pet,
+                            "🔄 已切换运行内置版晴雪。", "⚠️ 重启内置桌宠失败。")
 
     def _pet_cmd(self, cmds: List[int], toast: str, pet: Optional[str] = None) -> None:
         target = pet or self.control_pet
         if target != self.control_pet:
             self._select_pet(target)
-        if target == "qianxiao":
-            ok = pb.control_qianxiao(*cmds)
-        else:
-            ok = pb.send_pet_commands(cmds, auto_start=True)
         name = PET_NAMES[target]
-        self._set_status(f"{name} · {toast}" if ok else f"{name}未响应，请检查运行状态。")
-        self.after(320, self._refresh_pet_ui)
+        self._queue_pet_job(target, self._pet_operation(target, cmds),
+                            f"{name} · {toast}", f"{name}未响应，请检查运行状态。")
 
     def _apply_theme_combo(self, combo: Dict[str, object]) -> None:
         # 1. 切换对应的鼠标样式
@@ -1799,16 +1835,13 @@ class CursorSwitcherApp(tk.Tk):
             return
         # 2. 同步切换桌面宠物为 Bongo 桌台 + 对应服装 + 对应桌台皮肤
         self._select_pet(str(combo.get("pet", "qingxue")))
-        cmds = [int(combo["outfit_cmd"]), int(combo["skin_cmd"])]
-        if combo.get("pet") == "qianxiao":
-            ok = pb.control_qianxiao(pb.IDM_VIEW_BONGO_DESK, *cmds)
-        else:
-            ok = pb.send_pet_commands([pb.IDM_VIEW_BONGO_DESK, *cmds], auto_start=True)
-        if ok:
-            self._set_status(f"✨ 已同步应用「{combo['name']}」：鼠标样式 + 桌宠服装 + 桌台皮肤全部就位！")
-            self.after(350, self._refresh_pet_ui)
-        else:
-            self._set_status(f"✅ 已切换鼠标样式，但桌宠未能响应，请先点击「启动桌宠」。")
+        target = self.control_pet
+        cmds = [pb.IDM_VIEW_BONGO_DESK, int(combo["outfit_cmd"]), int(combo["skin_cmd"])]
+        self._queue_pet_job(
+            target, self._pet_operation(target, cmds),
+            f"✨ 已同步应用「{combo['name']}」：鼠标样式 + 桌宠服装 + 桌台皮肤全部就位！",
+            "✅ 已切换鼠标样式，但桌宠未能响应，请先点击「启动桌宠」。",
+        )
 
 
 def main() -> None:

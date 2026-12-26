@@ -131,7 +131,17 @@ class FullBody:
             tx, ty = target
             dest = np.array([tx + 20, ty + 80]) * k
             matrix = np.column_stack((rot, dest - rot @ np.array(anchor)))
-            premul_over_u8(buf, warp_affine_pm(part, matrix, (buf.shape[1], buf.shape[0])))
+            # Warp just the projected part, including a margin for bilinear filtering.
+            h, w = part.shape[:2]
+            center = rot @ (w * 0.5, h * 0.5) + matrix[:, 2]
+            radius = np.abs(rot) @ (w * 0.5 + 1, h * 0.5 + 1)
+            x0, y0 = np.maximum(0, np.floor(center - radius)).astype(int)
+            x1, y1 = np.minimum(buf.shape[1::-1], np.ceil(center + radius)).astype(int)
+            if x0 >= x1 or y0 >= y1:
+                return
+            matrix[:, 2] -= (x0, y0)
+            layer = warp_affine_pm(part, matrix, (x1 - x0, y1 - y0))
+            premul_over_u8(buf[y0:y1, x0:x1], layer)
 
         root = (180 * k, 196 * k)
         tilt = phys.head_z + facing * 3

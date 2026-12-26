@@ -759,7 +759,7 @@ def build_mouse_sprite(skin: dict, state: str = "idle") -> Image.Image:
     dpi_y = btn_y + 2.8 * SS
     d.ellipse([mid_x - 1.2 * SS, dpi_y - 1.2 * SS, mid_x + 1.2 * SS, dpi_y + 1.2 * SS], fill=skin["glow_hot"])
     ly = btn_y + 7.2 * SS
-    dr = 2.0 * ss_val if False else 2.1 * SS
+    dr = 2.1 * SS
     d.polygon([(mid_x, ly - dr), (mid_x + dr * 0.75, ly), (mid_x, ly + dr), (mid_x - dr * 0.75, ly)], fill=skin["mouse_sh"])
 
     # Twin ergonomic side thumb buttons on left flank!
@@ -816,6 +816,8 @@ class BongoDeskRenderer:
 
         # Skin-specific 1x caches (built lazily & cached -> instant zero-lag skin switching!)
         self._skin_cache = {}
+        self._active_until = 0.0
+        self._last_draw = -1.0
         self.scale = 1.0
         self.canvas_w = BASE_W
         self.canvas_h = BASE_H
@@ -1036,6 +1038,8 @@ class BongoDeskRenderer:
             self._rebuild_scaled_assets()
 
     def set_scale(self, scale: float):
+        if self.scale == float(scale):
+            return
         self.scale = float(scale)
         self.canvas_w = int(round(BASE_W * self.scale))
         self.canvas_h = int(round(BASE_H * self.scale))
@@ -1127,6 +1131,16 @@ class BongoDeskRenderer:
         if moved:
             # Moving the mouse immediately guides her right hand back onto the mouse!
             self.right_on_keys_until = 0.0
+
+    def should_draw(self, now: float, active: bool) -> bool:
+        """Keep polling and simulating at full rate, skip only quiet desk redraws."""
+        phys = self.live2d.phys
+        if active or min(phys.eye_open_L, phys.eye_open_R) < 0.98:
+            self._active_until = now + 0.35
+        if now >= self._active_until and now - self._last_draw < 0.045:
+            return False
+        self._last_draw = now
+        return True
 
     def step_physics(self, dt: float, now: float, look_tx: float, look_ty: float, kps: float, talking: bool, forced_expr: str = None, clicking: bool = False):
         dt = min(0.04, max(0.002, dt))

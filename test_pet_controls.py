@@ -1,4 +1,6 @@
 """Windows UI regression tests. Intercept outgoing commands before they reach either pet."""
+import threading
+import time
 import tkinter as tk
 import unittest
 from unittest.mock import call, patch
@@ -38,7 +40,21 @@ class PetControlsTest(unittest.TestCase):
         self.post = post.start()
         self.addCleanup(post.stop)
         ui._build_pet_page()
+        for worker in ui._pet_workers.values():
+            self.addCleanup(worker.shutdown)
+        self.addCleanup(self.cancel_callbacks)
         ui._refresh_pet_ui()
+
+    def cancel_callbacks(self):
+        for callback in self.ui.tk.call("after", "info"):
+            self.ui.after_cancel(callback)
+
+    def wait_for_result(self):
+        deadline = time.monotonic() + 3
+        while self.ui._latest_pet_job is not None:
+            self.assertLess(time.monotonic(), deadline)
+            self.ui.update()
+            time.sleep(0.005)
 
     @staticmethod
     def ping(hwnd, message, wp, lp, flags, timeout, result):
@@ -56,13 +72,46 @@ class PetControlsTest(unittest.TestCase):
         self.assertEqual(ui.qianxiao_modes["full_pet"].cget("bg"), app.PRIMARY)
         ui.qianxiao_modes["full_pet"].invoke()
         ui._pet_scale_btns[1.5].invoke()
+        self.wait_for_result()
         ui._pet_view_btns["bongo_desk"].invoke()
+        self.wait_for_result()
         self.assertIn("敲键盘桌台", ui.status_label.cget("text"))
         ui._pet_scale_btns[1.25].invoke()
+        self.wait_for_result()
         self.assertEqual(self.post.call_args_list, [
             call(102, pb.WM_COMMAND, 2022, 0), call(102, pb.WM_COMMAND, 3004, 0),
             call(101, pb.WM_COMMAND, 2021, 0), call(101, pb.WM_COMMAND, 3003, 0),
         ])
+
+    def test_slow_launch_does_not_block_selection_or_retarget_queued_commands(self):
+        ui = self.ui
+        gate = threading.Event()
+        started = threading.Event()
+        ui._select_pet("qianxiao")
+        original = ui._outfit_btns["pink_coat"]
+
+        def slow_pet(*commands):
+            started.set()
+            return gate.wait(3)
+
+        with patch.object(pb, "control_qianxiao", side_effect=slow_pet) as send:
+            try:
+                original.invoke()
+                self.assertTrue(started.wait(1))
+                self.assertFalse(ui._latest_pet_job.done())
+                ui._skin_btns["ice"].invoke()
+                pending = ui._latest_pet_job
+                ui._select_pet("qingxue")
+                ui._skin_btns["ice"].invoke()
+                self.wait_for_result()
+                self.post.assert_called_once_with(101, pb.WM_COMMAND, 2031, 0)
+                self.assertFalse(pending.done())
+            finally:
+                gate.set()
+            self.assertTrue(pending.result(timeout=1))
+            self.assertEqual(send.call_args_list, [call(2041), call(2032)])
+        ui._select_pet("qianxiao")
+        self.assertIs(original, ui._outfit_btns["pink_coat"])
 
     def test_all_right_panel_commands(self):
         ui = self.ui
@@ -76,6 +125,7 @@ class PetControlsTest(unittest.TestCase):
                           ui._action_btns, ui._toggle_btns):
                 for button in group.values():
                     button.invoke()
+            self.wait_for_result()
             expected = outfits + skins + [3001, 3002, 3003, 3004, 1002, 1003, 1005, 1008, 4001,
                                           2002, 2003, 2004, 2006, 2008, 2007]
             self.assertEqual(self.post.call_args_list,

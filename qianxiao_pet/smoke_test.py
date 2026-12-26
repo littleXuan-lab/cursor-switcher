@@ -12,6 +12,16 @@ def test_qianxiao():
     random.seed(17)
     fonts = [ImageFont.truetype("msyh.ttc", size) for size in (13, 10, 9)]
     renderer = BongoDeskRenderer(str(assets), None, *fonts)
+    # Idle skips only redraws. Input and blinking must wake the very next tick.
+    assert renderer.should_draw(1.0, False)
+    assert not renderer.should_draw(1.016, False)
+    assert renderer.should_draw(1.032, True)
+    assert renderer.should_draw(1.048, False)
+    assert renderer.should_draw(2.0, False)
+    assert not renderer.should_draw(2.016, False)
+    renderer.live2d.phys.eye_open_L = 0.75
+    assert renderer.should_draw(2.032, False)
+    renderer.live2d.phys.eye_open_L = 1.0
     cases = [
         ("pink_coat", "sakura", "calm", 1.0),
         ("xmas_snow", "cafe", "wink", 1.5),
