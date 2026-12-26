@@ -16,6 +16,7 @@ SOFT = "#eef3ff"
 VIOLET = "#4967e8"
 TINT = "#e5ebff"
 GREEN = "#067d74"
+GOLD = "#a96014"
 MINT = "#d4f9ee"
 ROSE = "#ca427c"
 BLUSH = "#ffebf4"
@@ -87,17 +88,25 @@ def sparkle(c, x, y, size, color):
     )
 
 
+_PILL_GRADIENTS = {
+    VIOLET: ("#476ff0", "#7054df"),
+    ROSE: ("#e34e89", "#b44096"),
+    GREEN: ("#09887c", "#147479"),
+    GOLD: ("#c16c14", "#a55623"),
+}
+
+
 def pill(c, x, y, width, height, fill, edge=""):
     """Rounded action chips. Cache the antialiased gradients by rendered size."""
     w, h = round(width), round(height)
-    if fill not in (VIOLET, ROSE) or min(w, h) < 6:
+    if fill not in _PILL_GRADIENTS or min(w, h) < 6:
         return box(c, x, y, x + width, y + height, fill, 22, edge)
     # A canvas owns only its current button textures, including during resizing.
     if not hasattr(c, "_pills"):
         c._pills = {}
     key = w, h, fill, edge
     if key not in c._pills:
-        start, end = ("#476ff0", "#7054df") if fill == VIOLET else ("#e34e89", "#b44096")
+        start, end = _PILL_GRADIENTS[fill]
         gradient = Image.linear_gradient("L").rotate(90).resize((w, h))
         im = Image.composite(Image.new("RGB", (w, h), end), Image.new("RGB", (w, h), start), gradient)
         mask = Image.new("L", (w * 3, h * 3))

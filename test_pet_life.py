@@ -111,11 +111,12 @@ class LifeTests(unittest.TestCase):
         self.assertEqual(p.agreed().pay, 52)
         for key, job in JOBS.items():
             self.assertNotEqual(job.primary, job.secondary)
-            q = Profile(updated=0, skills={job.primary: 9, job.secondary: 3})
-            self.assertEqual(q.quote(job).skill_bonus, 17)
+            start = 3 * max(job.level, 3)
+            q = Profile(updated=0, skills={job.primary: start, job.secondary: 3})
+            self.assertEqual(q.quote(job).skill_bonus, start // 3 * 5 + 2)
             q.act("qingxue", "start", key, 0)
             q.act("qingxue", "claim", key, q.due)
-            self.assertEqual(q.skills[job.primary], 9 + job.xp)
+            self.assertEqual(q.skills[job.primary], start + job.xp)
 
     def test_tier_perks_and_contract_lock(self):
         for tier, expected in zip(
@@ -173,7 +174,7 @@ class LifeTests(unittest.TestCase):
         for _ in range(4):
             act("train", "ideas")
             deck = self.store.read()[pet].game["deck"]
-            for key in SHOP:
+            for key in sorted(set(deck)):
                 pair = [i for i, c in enumerate(deck) if c == key]
                 act("flip", pair[0])
                 self.assertEqual(LifeStore(self.path, lambda: self.now).read()[pet].game["open"], pair[:1])
@@ -192,9 +193,101 @@ class LifeTests(unittest.TestCase):
         self.assertEqual((p.wins, p.tasks, p.collected, p.coins, p.love), (0, [], False, 130, 4))
         self.assertEqual(self.store.read()["qingxue"].skills, {})
 
+    def test_training_stock_limit_and_food_preferences(self):
+        p = Profile(updated=0, coins=100, skills={"voice": 28})
+        p.act("qingxue", "buy", "songbook", 1)
+        with self.assertRaises(Unavailable):
+            p.act("qingxue", "buy", "songbook", 1)
+        self.assertEqual(p.coins, 55)
+        p.act("qingxue", "use", "songbook", 1)
+        self.assertEqual(p.skills["voice"], 30)
+        for key, pet, love in (("rice", "qingxue", 2), ("soda", "qingxue", 6), ("mousse", "qianxiao", 8)):
+            p = Profile(updated=0, energy=0)
+            p.act(pet, "buy", key, 1)
+            p.act(pet, "use", key, 1)
+            self.assertEqual((p.love, p.energy, p.tasks), (love, SHOP[key].energy, ["use"]))
+
+    def test_activity_catalog_and_sprites(self):
+        from life_panel import illustrations
+        from pet_life import GAMES, JOB_PAGES, SHOP_PAGES
+
+        icons = illustrations()
+        for catalog, pages, size in ((JOBS, JOB_PAGES, 56), (SHOP, SHOP_PAGES, 76)):
+            self.assertCountEqual(list(catalog), [key for page in pages.values() for key in page])
+            for key in catalog:
+                self.assertIsNotNone(icons[key, size].getbbox())
+        for _, art, _ in GAMES.values():
+            self.assertIsNotNone(icons[art, 76].getbbox())
+        for pet in ("qingxue", "qianxiao"):
+            for suffix in ["target", *map(str, range(8))]:
+                self.assertEqual(icons[pet + suffix, 96].size, (96, 96))
+
+    def test_training_items_and_unlocks(self):
+        for key, item in SHOP.items():
+            if not item.skill:
+                continue
+            skill = item.skill
+            p = Profile(updated=0, skills={skill: 15}, love=100)
+            job = next(k for k, j in JOBS.items() if j.primary == skill and j.level == 6)
+            with self.assertRaises(Unavailable):
+                p.act("qingxue", "start", job, 1)
+            p.act("qingxue", "buy", key, 1)
+            self.assertIn(JOBS[job].name, p.act("qingxue", "use", key, 1))
+            self.assertEqual((p.coins, p.level(skill), p.inventory[key], p.tasks), (15, 6, 0, []))
+            p.act("qingxue", "start", job, 1)
+            p.coins = 90
+            p.act("qingxue", "buy", key, 1)
+            p.gain(skill, 100)
+            for action in ("buy", "use"):
+                with self.assertRaises(Unavailable):
+                    p.act("qingxue", action, key, 1)
+            self.assertEqual((p.coins, p.inventory[key]), (45, 1))
+
+    def test_game_modes_share_daily_reward(self):
+        p = Profile(updated=0)
+
+        def act(action, key):
+            return p.act("qingxue", action, key, 1)
+
+        with patch("pet_life.random.sample", return_value=[0, 1, 3, 6]):
+            act("lights", "ideas")
+        for i in (6, 3, 1, 0):
+            act("flip", i)
+        self.assertEqual(p.game["result"], "win")
+        act("slide", "voice")
+        self.assertEqual(sorted(p.game["board"]), list(range(9)))
+        p.game["board"] = [0, 1, 2, 3, 4, 5, 6, 8, 7]
+        with self.assertRaises(Unavailable):
+            act("flip", 0)
+        self.assertEqual(p.game["turns"], 0)
+        act("flip", 8)
+        self.assertEqual(p.game["result"], "win")
+        for mistakes in (2, 1, 0):
+            act("math", "craft")
+            for i in range(6):
+                options = p.game["choices"]
+                self.assertEqual(len(set(options)), 4)
+                act("flip", (options.index(p.game["answer"]) + int(i < mistakes)) % 4)
+            self.assertEqual(p.game["result"], "loss" if mistakes > 1 else "win")
+        self.assertEqual((p.wins, p.coins, p.tasks), (3, 90, ["win"]))
+        self.assertEqual(p.skills, {"ideas": 3, "voice": 3, "craft": 3})
+
+    def test_new_games_persist_and_expire(self):
+        for mode, limit in (("lights", 12), ("slide", 60)):
+            self.store.perform("qianxiao", mode, "voice")
+            game = LifeStore(self.path, lambda: self.now).read()["qianxiao"].game
+            p = Profile(updated=0, game=game)
+            p.game["turns"] = limit - 1
+            if mode == "slide":
+                p.game["board"] = [0, 1, 2, 3, 4, 5, 6, 8, 7]
+            p.act("qianxiao", "flip", 6, 1)
+            self.assertEqual((p.game["result"], p.wins), ("loss", 0))
+            self.store.perform("qianxiao", "quit", "")
+
     def test_out_of_turns_no_reward(self):
         p = Profile(updated=0)
         p.act("qingxue", "train", "voice", 1)
+        del p.game["mode"]  # save from before game selection
         first = p.game["deck"][0]
         other = next(i for i, k in enumerate(p.game["deck"]) if k != first)
         for _ in range(12):

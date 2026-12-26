@@ -16,7 +16,7 @@ XP_PER_LEVEL = 3
 MAX_LEVEL = 10
 DAILY_WINS = 3
 MAX_TURNS = 12
-DAILIES = {"claim": "领取一次薪酬", "use": "喂食或送礼一次", "win": "赢一次记忆挑战"}
+DAILIES = {"claim": "领取一次薪酬", "use": "喂食或送礼一次", "win": "赢一次小游戏"}
 TOUCH_INTERVAL = 300
 
 
@@ -76,6 +76,7 @@ class Item:
     energy: int
     love: int
     favorite: str = ""
+    skill: str = ""
 
     def affection(self, pet):
         return self.love + (3 if self.favorite == pet else 0)
@@ -88,6 +89,18 @@ JOBS = {
     "cake": Job("庆典蛋糕师", 120, 12, 45, "craft", "ideas", 2, 3),
     "gallery": Job("画展策划", 600, 22, 110, "ideas", "voice", 3, 3),
     "concert": Job("演唱会主唱", 1800, 38, 240, "voice", "craft", 4, 3),
+    "florist": Job("花店助理", 90, 10, 25, "craft", "ideas", 1),
+    "menu": Job("甜品菜单设计", 180, 14, 36, "ideas", "voice", 2),
+    "story": Job("童话朗读", 240, 16, 43, "voice", "craft", 2),
+    "leather": Job("皮具设计师", 480, 21, 115, "craft", "voice", 3, 6),
+    "stars": Job("天文观测员", 1500, 34, 235, "ideas", "craft", 4, 6),
+    "theatre": Job("剧场领演", 2700, 48, 395, "voice", "ideas", 5, 6),
+}
+JOB_PAGES = {
+    "日常": ("bakery", "art", "radio"),
+    "街区": ("florist", "menu", "story"),
+    "进阶": ("cake", "gallery", "concert"),
+    "大师": ("leather", "stars", "theatre"),
 }
 SHOP = {
     "bun": Item("猫咪面包", 10, 20, 1),
@@ -96,7 +109,72 @@ SHOP = {
     "flowers": Item("向日葵花束", 25, 0, 6),
     "pendant": Item("雪晶吊坠", 50, 0, 11, "qingxue"),
     "bow": Item("樱花发带", 50, 0, 11, "qianxiao"),
+    "rice": Item("爱心蛋包饭", 26, 55, 2),
+    "soda": Item("海盐汽水", 24, 35, 3, "qingxue"),
+    "mousse": Item("莓果慕斯", 30, 30, 5, "qianxiao"),
+    "yarn": Item("毛线编织包", 45, 0, 0, skill="craft"),
+    "palette": Item("彩虹调色盘", 45, 0, 0, skill="ideas"),
+    "songbook": Item("发声练习册", 45, 0, 0, skill="voice"),
 }
+SHOP_PAGES = {
+    "美食补给": ("bun", "coffee", "milk", "rice", "soda", "mousse"),
+    "礼物与训练": ("flowers", "pendant", "bow", "yarn", "palette", "songbook"),
+}
+GAMES = {
+    "train": ("记忆翻牌", "cards", "12 回合配齐 6 对图案"),
+    "lights": ("点亮星空", "lamp", "12 步点亮全部星星"),
+    "math": ("心算小铺", "calculator", "6 道题答对 5 道"),
+    "slide": ("拼图工坊", "puzzle", "60 步内拼好角色画像"),
+}
+
+
+def neighbors(index):
+    row, col = divmod(index, 3)
+    return [i for i in range(9) if abs(i // 3 - row) + abs(i % 3 - col) == 1]
+
+
+def toggle(board, index):
+    for i in (index, *neighbors(index)):
+        board[i] = not board[i]
+
+
+def question():
+    a, b = random.randint(4, 30), random.randint(2, 12)
+    op = random.choice(("+", "−", "×"))
+    if op == "−":
+        a, b = max(a, b), min(a, b)
+    if op == "×":
+        a = random.randint(2, 12)
+    answer = {"+": a + b, "−": a - b, "×": a * b}[op]
+    pool = [n for n in range(max(0, answer - 8), answer + 9) if n != answer]
+    choices = random.sample(pool, 3) + [answer]
+    random.shuffle(choices)
+    return {"prompt": f"{a} {op} {b}", "choices": choices, "answer": answer}
+
+
+def new_game(mode, skill):
+    game = {"mode": mode, "skill": skill, "result": "", "turns": 0}
+    if mode == "train":
+        deck = random.sample(list(SHOP), 6) * 2
+        random.shuffle(deck)
+        game.update(deck=deck, open=[], matched=[])
+    elif mode == "lights":
+        board = [True] * 9
+        for i in random.sample(range(9), random.randint(4, 7)):
+            toggle(board, i)
+        game["board"] = board
+    elif mode == "math":
+        game.update(score=0, **question())
+    elif mode == "slide":
+        # Walk from the solved board so every scramble is solvable.
+        board = list(range(9))
+        blank, previous = 8, -1
+        for _ in range(15):
+            index = random.choice([i for i in neighbors(blank) if i != previous])
+            board[index], board[blank] = board[blank], board[index]
+            previous, blank = blank, index
+        game["board"] = board
+    return game
 
 
 class Unavailable(ValueError):
@@ -187,6 +265,50 @@ class Profile:
     def chest_ready(self):
         return not self.collected and all(t in self.tasks for t in DAILIES)
 
+    def _finish(self, won):
+        game = self.game
+        game["result"] = "win" if won else "loss"
+        if not won:
+            return "本局未过关，再试一次吧。"
+        self.complete("win")
+        if self.wins >= DAILY_WINS:
+            return "挑战成功！今日奖励已领完。"
+        self.wins += 1
+        self.coins += 10
+        return f"挑战成功！金币 +10，{self.gain(game['skill'], XP_PER_LEVEL)}。"
+
+    def _move(self, index):
+        game = self.game
+        if not game or game["result"]:
+            raise Unavailable("请先开始新一局。")
+        mode = game.get("mode", "train")
+        if mode == "train":
+            return self._flip(index)
+        if index not in range(4 if mode == "math" else 9):
+            raise Unavailable("请选择有效位置。")
+        if mode == "math":
+            answer = game["answer"]
+            correct = game["choices"][index] == answer
+            game["score"] += int(correct)
+            game["turns"] += 1
+            note = "答对了！" if correct else f"上一题答案是 {answer}。"
+            if game["turns"] == 6:
+                return note + self._finish(game["score"] >= 5)
+            game.update(question())
+            return note
+        board = game["board"]
+        if mode == "slide":
+            blank = board.index(8)
+            if index not in neighbors(blank):
+                raise Unavailable("请选择空格旁边的拼图。")
+            board[index], board[blank] = board[blank], board[index]
+            won, limit = board == list(range(9)), 60
+        else:
+            toggle(board, index)
+            won, limit = all(board), 12
+        game["turns"] += 1
+        return self._finish(won) if won or game["turns"] >= limit else ""
+
     def _flip(self, index):
         game = self.game
         if not game or game["result"] or index not in range(len(game["deck"])) or index in game["matched"]:
@@ -205,16 +327,9 @@ class Profile:
             game["matched"].extend(cards)
             cards.clear()
         if len(game["matched"]) == len(game["deck"]):
-            game["result"] = "win"
-            self.complete("win")
-            if self.wins >= DAILY_WINS:
-                return "配对成功！今日奖励已领完。"
-            self.wins += 1
-            self.coins += 10
-            return f"挑战成功！金币 +10，{self.gain(game['skill'], XP_PER_LEVEL)}。"
+            return self._finish(True)
         if game["turns"] == MAX_TURNS:
-            game["result"] = "loss"
-            return "次数用完了，再试一次吧。"
+            return self._finish(False)
         return ""
 
     def recover(self, now):
@@ -223,25 +338,29 @@ class Profile:
         self.energy = min(100, self.energy + minutes)
         self.updated += minutes * 60
 
+    def stocked_for_max_level(self, key):
+        skill = SHOP[key].skill
+        return bool(skill) and self.level(skill) + self.inventory.get(key, 0) >= MAX_LEVEL
+
     def can_use(self, item):
-        return self.love < 100 or (item.energy and self.energy < 100)
+        if item.skill:
+            return self.level(item.skill) < MAX_LEVEL
+        return self.love < 100 or (item.energy > 0 and self.energy < 100)
 
     def act(self, pet, action, key, now):
         self.new_day(now)
-        if action == "train":
+        if action in GAMES:
             if key not in SKILLS or (self.game and not self.game["result"]):
                 raise Unavailable("请先完成当前挑战。")
-            deck = list(SHOP) * 2
-            random.shuffle(deck)
-            self.game = {"deck": deck, "skill": key, "open": [], "matched": [], "turns": 0, "result": ""}
+            self.game = new_game(action, key)
             if self.wins >= DAILY_WINS:
                 return "自由练习开始，今日胜场奖励已领完。"
-            return f"{SKILLS[key]}训练开始！在 {MAX_TURNS} 回合内找出 6 对相同的图案。"
+            return f"{SKILLS[key]}训练 · {GAMES[action][2]}。"
         if action == "quit":
             self.game = {}
             return "已退出本局，未消耗奖励次数。"
         if action == "flip":
-            return self._flip(key)
+            return self._move(key)
         if action == "chest":
             if not self.chest_ready:
                 raise Unavailable("今日宝箱暂不可领。")
@@ -286,6 +405,8 @@ class Profile:
         item = SHOP[key]
         qty = self.inventory.get(key, 0)
         if action == "buy":
+            if self.stocked_for_max_level(key):
+                raise Unavailable("这项属性已满级，或已有足够的训练道具。")
             if self.coins < item.price:
                 raise Unavailable("金币不足，可以先去打工。")
             self.coins -= item.price
@@ -294,6 +415,8 @@ class Profile:
         if action != "use" or not qty or not self.can_use(item):
             raise Unavailable("背包里没有这件物品，或属性已经满了。")
         self.inventory[key] -= 1
+        if item.skill:
+            return f"使用{item.name}，{self.gain(item.skill, XP_PER_LEVEL)}。"
         self.complete("use")
         health = min(100 - self.energy, item.energy)
         love = min(100 - self.love, item.affection(pet))

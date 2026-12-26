@@ -11,21 +11,26 @@ from pet_life import (
     BONDS,
     DAILIES,
     DAILY_WINS,
+    GAMES,
+    JOB_PAGES,
     JOBS,
     MAX_LEVEL,
     MAX_TURNS,
     NAMES,
     SHOP,
+    SHOP_PAGES,
     SKILLS,
     XP_PER_LEVEL,
     LifeStore,
     Unavailable,
     local_day,
+    neighbors,
 )
 from pet_panel import ButtonCanvas, PanelButton
 from ui_style import (
     BG,
     BLUSH,
+    GOLD,
     GREEN,
     INK,
     LINE,
@@ -48,29 +53,65 @@ def duration(seconds):
 
 
 def illustrations():
-    """Decode the two atlases on a worker. Tk images belong to the UI thread."""
+    """Decode the atlases on a worker. Tk images belong to the UI thread."""
     result = {}
-    regular = [key for key, job in JOBS.items() if not job.level]
-    advanced = [key for key, job in JOBS.items() if job.level]
     sheets = {
-        "life_icons.png": (*regular, *SHOP),
-        "growth_icons.png": (*advanced, *SKILLS, "chest", "cards", "medal"),
+        "life_icons.png": ("bakery", "art", "radio", "bun", "coffee", "milk", "flowers", "pendant", "bow"),
+        "growth_icons.png": ("cake", "gallery", "concert", *SKILLS, "chest", "cards", "medal"),
+        "market_icons.png": (
+            "florist",
+            "menu",
+            "story",
+            "leather",
+            "stars",
+            "theatre",
+            "rice",
+            "soda",
+            "mousse",
+            "yarn",
+            "palette",
+            "songbook",
+            "lamp",
+            "calculator",
+            "puzzle",
+            "coin",
+        ),
     }
     for name, keys in sheets.items():
         try:
             with Image.open(Path(__file__).with_name("assets") / name) as sheet:
+                side = 4 if len(keys) == 16 else 3
                 for index, key in enumerate(keys):
-                    row, col = divmod(index, 3)
-                    x, y = sheet.width / 3, sheet.height / 3
+                    row, col = divmod(index, side)
+                    x, y = sheet.width / side, sheet.height / side
                     bounds = (col * x, row * y, (col + 1) * x, (row + 1) * y)
+                    if name == "market_icons.png":
+                        # The artwork uses slightly different gutters between columns.
+                        edges = (0, 313, 622, 946, 1254)
+                        bounds = (edges[col], row * y, edges[col + 1], (row + 1) * y)
                     if key == "pendant":
                         bounds = (x + 22, y * 2, 2 * x - 22, 3 * y)
                     sprite = sheet.crop(bounds)
-                    for size in (76, 104) if key in SHOP else (56,):
+                    sizes = (76, 104) if key in SHOP else (56,)
+                    if key in ("lamp", "calculator", "puzzle", "cards"):
+                        sizes = (56, 76)
+                    for size in sizes:
                         tile = sprite.resize((size, size), Image.Resampling.LANCZOS)
                         result[key, size] = tile
         except OSError:
             continue
+    try:
+        with Image.open(Path(__file__).with_name("assets") / "skyline.png") as sheet:
+            for pet, bounds in (("qingxue", (560, 38, 1100, 648)), ("qianxiao", (1110, 38, 1650, 648))):
+                portrait = sheet.crop(bounds).resize((288, 288), Image.Resampling.LANCZOS)
+                result[pet + "target", 96] = portrait.resize((96, 96), Image.Resampling.LANCZOS)
+                for i in range(8):
+                    row, col = divmod(i, 3)
+                    result[pet + str(i), 96] = portrait.crop(
+                        (96 * col, 96 * row, 96 * (col + 1), 96 * (row + 1))
+                    )
+    except OSError:
+        pass
     return result
 
 
@@ -82,7 +123,12 @@ class LifePanel(ButtonCanvas):
         self.images = app.life_images
         self.buttons = {}
         self.page = "growth"
-        self.advanced = {key: bool(p.job and JOBS[p.job].level) for key, p in self.profiles.items()}
+        self.jobs = {
+            k: next((title for title, keys in JOB_PAGES.items() if p.job in keys), "日常")
+            for k, p in self.profiles.items()
+        }
+        self.shop_page = "美食补给"
+        self.skill = {k: p.game.get("skill", "craft") for k, p in self.profiles.items()}
         self.revealed = None
         self.hide_after = None
         self.feedback = {}
@@ -130,13 +176,17 @@ class LifePanel(ButtonCanvas):
     def _act(self, pet, action, key):
         if self.app.current_view != "life" or self.app.control_pet != pet:
             return
-        if action == "tab":
-            self.feedback.pop(pet, None)
-            self.page = key
-            self.invalidate()
-            return
-        if action == "jobs":
-            self.advanced[pet] = key
+        if action in ("tab", "jobs", "market", "skill"):
+            if action == "tab":
+                self.feedback.pop(pet, None)
+                self.page = key
+            elif action == "jobs":
+                self.jobs[pet] = key
+            elif action == "market":
+                self.shop_page = key
+            else:
+                self.skill[pet] = key
+                self.feedback.pop(pet, None)
             self.invalidate()
             return
         result = ""
@@ -150,10 +200,9 @@ class LifePanel(ButtonCanvas):
             if result:
                 self.feedback[pet] = result
                 self.app._set_status(f"{NAMES[pet]} · {result}")
-            if action == "train":
+            if action in GAMES:
                 self.page = "game"
-            elif action == "start":
-                self.advanced[pet] = bool(JOBS[key].level)
+                self.skill[pet] = key
             if action in ("touch", "start", "claim"):
                 bridge.life_reaction(pet, action)
             elif action == "use":
@@ -165,7 +214,7 @@ class LifePanel(ButtonCanvas):
             game = self.profiles[pet].game
             if game and result and game["result"] == "win":
                 bridge.life_reaction(pet, "claim")
-            if game and len(game["open"]) == 2 and not game["result"]:
+            if game and len(game.get("open", ())) == 2 and not game["result"]:
                 if self.hide_after is not None:
                     self.app.after_cancel(self.hide_after)
                 self.revealed = (pet, game["turns"])
@@ -277,27 +326,16 @@ class LifePanel(ButtonCanvas):
     def _work(self, p, end, bottom, now):
         box(self, 24, 248, end, bottom, "white", 18, LINE)
         heading(self, 42, 277, "打工委托", 18, self.accent)
-        advanced = self.advanced[self.app.control_pet]
-        if p.job and bool(JOBS[p.job].level) != advanced:
-            if now >= p.due:
-                where = "可领薪"
-            else:
-                where = duration(p.due - now)
-            label(self, end - 174, 277, where, 12, GREEN, True, "e")
-        for i, title in enumerate(("日常", "进阶")):
-            active = bool(i) == advanced
-            self._action(
-                "jobs",
-                bool(i),
-                title,
-                end - 165 + 75 * i,
-                277,
-                68,
-                self.accent,
-                base=None if active else SOFT,
-            )
+        page = self.jobs[self.app.control_pet]
+        for i, (title, keys) in enumerate(JOB_PAGES.items()):
+            x = end - 266 + 62 * i
+            self._action("jobs", title, title, x, 277, 56, self.accent, base=None if page == title else SOFT)
+            if p.job in keys and page != title:
+                self.create_oval(
+                    x + 44, 261, x + 54, 271, fill=GREEN if now >= p.due else self.accent, outline="white"
+                )
         step = (bottom - 312) / 3
-        jobs = [(key, j) for key, j in JOBS.items() if bool(j.level) == advanced]
+        jobs = [(key, JOBS[key]) for key in JOB_PAGES[page]]
         for i, (key, job) in enumerate(jobs):
             y = 303 + step * i
             b = y + step - 8
@@ -342,9 +380,7 @@ class LifePanel(ButtonCanvas):
 
     def _details(self, pet, p, left, end, bottom):
         box(self, left, 16, end, bottom, "white", 18, LINE)
-        for i, (key, title) in enumerate(
-            (("growth", "属性成长"), ("shop", "礼物商店"), ("game", "记忆挑战"))
-        ):
+        for i, (key, title) in enumerate((("growth", "属性成长"), ("shop", "礼物商店"), ("game", "小游戏"))):
             self._action(
                 "tab",
                 key,
@@ -359,17 +395,23 @@ class LifePanel(ButtonCanvas):
         label(self, end - 86, 51, f"{p.coins:,}  金币", 16, "#985207", True, "center")
         if self.page == "growth":
             self._growth(p, left, end, bottom)
-            hint = "每 3 点经验升 1 级。主属性达到 3 级，解锁进阶委托。"
+            hint = "每 3 点经验升 1 级。主属性达到 3 级解锁进阶委托，6 级解锁大师委托。"
         elif self.page == "shop":
             self._shop(pet, p, left, end, bottom)
-            hint = "买入后点「喂食」或「送礼」，最爱的物品额外增加 3 点好感。"
+            hint = "购买后点击右侧按钮使用。最爱的物品额外增加 3 点好感。"
         else:
             self._game(pet, p, left, end, bottom)
             hint = (
                 "今日胜场奖励已领完，可以继续自由练习。"
                 if p.wins >= DAILY_WINS
-                else f"在 {MAX_TURNS} 回合内找出 6 对相同图案，每次翻两张。"
+                else "每天前 3 次过关各得 10 金币和 3 点所选属性经验，四个游戏共享次数。"
             )
+            if (
+                p.wins < DAILY_WINS
+                and (not p.game or p.game["result"])
+                and p.level(self.skill[pet]) == MAX_LEVEL
+            ):
+                hint = "这项属性已满级。过关仍会消耗奖励次数，建议先换一项属性。"
         msg = self.feedback.get(pet, hint)
         box(self, left + 20, bottom - 60, end - 20, bottom - 14, self.tint, 14)
         self.create_image(left + 41, bottom - 37, image=icon(self, "heart", self.accent, 18))
@@ -377,11 +419,24 @@ class LifePanel(ButtonCanvas):
 
     def _shop(self, pet, p, left, end, bottom):
         col_w = (end - left - 28) / 3
-        row_h = (bottom - 145) / 2
+        for i, title in enumerate(SHOP_PAGES):
+            self._action(
+                "market",
+                title,
+                title,
+                left + 20 + i * 113,
+                99,
+                105,
+                self.accent,
+                base=None if title == self.shop_page else SOFT,
+            )
+        label(self, end - 22, 99, f"背包  ·  {sum(p.inventory.values())} 件", 13, SUB, anchor="e")
+        row_h = (bottom - 186) / 2
         size = 104 if row_h >= 238 else 76
-        for i, (key, item) in enumerate(SHOP.items()):
+        for i, key in enumerate(SHOP_PAGES[self.shop_page]):
+            item = SHOP[key]
             row, col = divmod(i, 3)
-            x, y = left + 20 + col * col_w, 85 + row * row_h
+            x, y = left + 20 + col * col_w, 126 + row * row_h
             r, b = x + col_w - 12, y + row_h - 12
             center = (x + r) / 2
             favorite = item.favorite == pet
@@ -391,18 +446,27 @@ class LifePanel(ButtonCanvas):
             if favorite:
                 label(self, x + 12, y + 17, "最爱", 12, self.accent, True)
             label(self, r - 13, y + 17, f"×{qty}", 13, SUB, True, "e")
-            self._picture(key, size, center, (y + b - 88) / 2)
+            self._picture(key, size, center, (y + b - 98) / 2)
             label(self, center, b - 90, item.name, 16, INK, True, "center")
             effect = (f"体力 +{item.energy}   " if item.energy else "") + f"好感 +{item.affection(pet)}"
+            if item.skill:
+                effect = f"{SKILLS[item.skill]}经验 +{XP_PER_LEVEL}" if p.can_use(item) else "属性已满级"
             label(self, center, b - 66, effect, 13, SUB, anchor="center")
             width = (r - x - 30) / 2
             self._action(
-                "buy", key, f"购买 {item.price}", x + 12, b - 31, width, self.accent, p.coins >= item.price
+                "buy",
+                key,
+                f"购买 {item.price}",
+                x + 12,
+                b - 31,
+                width,
+                self.accent,
+                p.coins >= item.price and not p.stocked_for_max_level(key),
             )
             self._action(
                 "use",
                 key,
-                "喂食" if item.energy else "送礼",
+                "使用" if item.skill else "喂食" if item.energy else "送礼",
                 center + 3,
                 b - 31,
                 width,
@@ -440,7 +504,11 @@ class LifePanel(ButtonCanvas):
                 info = "已满级" if full else f"经验  {xp} / {XP_PER_LEVEL}"
                 label(self, center, 224, info, 13, SUB, anchor="center")
             if mid >= 328:
-                unlock = next(job for job in JOBS.values() if job.primary == key and job.level)
+                tiers = sorted(
+                    (job for job in JOBS.values() if job.primary == key and job.level),
+                    key=lambda job: job.level,
+                )
+                unlock = next((job for job in tiers if job.level > p.level(key)), tiers[-1])
                 stage = "已解锁" if p.level(key) >= unlock.level else f"{unlock.level} 级解锁"
                 label(self, center, mid - 75, stage + " · " + unlock.name, 12, accent, anchor="center")
             active = playing and p.game["skill"] == key
@@ -521,40 +589,14 @@ class LifePanel(ButtonCanvas):
         x, r = left + 20, end - 20
         game = p.game
         if not game or game["result"]:
-            center = (x + r) / 2
-            self._picture("medal" if game and game["result"] == "win" else "cards", 56, center, 133)
-            title = (
-                "选择一项属性开始训练"
-                if not game
-                else (
-                    f"配对成功！用了 {game['turns']} 回合"
-                    if game["result"] == "win"
-                    else "差一点点，再试一次吧"
-                )
-            )
-            label(self, center, 191, title, 21, INK, True, "center")
-            label(
-                self,
-                center,
-                228,
-                f"{MAX_TURNS} 回合内配齐 6 对图案。每次翻两张，配对成功会保留。",
-                14,
-                SUB,
-                anchor="center",
-            )
-            text = f"每日前 {DAILY_WINS} 胜奖励 3 点属性经验和 10 金币   ·   今天已领奖 {p.wins} 次"
-            label(self, center, 257, text, 14, self.accent, anchor="center")
-            width = (r - x - 24) / 3
-            for i, (key, name) in enumerate(SKILLS.items()):
-                l = x + i * (width + 12)
-                box(self, l, 299, l + width, bottom - 82, self.tint, 14)
-                self._picture(key, 56, l + width / 2, (bottom + 171) / 2)
-                title = f"练习{name}" if p.wins >= DAILY_WINS else f"训练{name}"
-                self._action("train", key, title, l + 14, bottom - 116, width - 28, self.accent)
+            self._lobby(pet, p, x, r, bottom)
             return
-
+        mode = game.get("mode", "train")
         self._action("quit", "", "退出本局", x + 120, 104, 87, self.accent, base=SOFT)
-        heading(self, x, 104, SKILLS[game["skill"]] + "训练", 17, self.accent)
+        heading(self, x, 104, GAMES[mode][0], 17, self.accent)
+        if mode != "train":
+            self._challenge(pet, game, x, r, bottom)
+            return
         label(
             self,
             r,
@@ -570,13 +612,10 @@ class LifePanel(ButtonCanvas):
             l, y = x + col * step_x, 132 + row * step_y
             right, b = l + step_x - 10, y + step_y - 10
             matched = index in game["matched"]
-            show = index in game["open"] and (len(game["open"]) == 1 or self.revealed == (pet, game["turns"]))
-            uid = (pet, "flip", index)
-            if uid not in self.buttons:
-                self.buttons[uid] = PanelButton(str(index + 1), partial(self._act, pet, "flip", index))
-            button = self.buttons[uid]
-            button.configure(state="disabled" if matched or show else "normal")
-            self.bounds[button] = (l, y, right, b)
+            show = index in game["open"] and (
+                len(game.get("open", ())) == 1 or self.revealed == (pet, game["turns"])
+            )
+            self._tile(pet, index, (l, y, right, b), not (matched or show))
             box(
                 self,
                 l,
@@ -597,3 +636,116 @@ class LifePanel(ButtonCanvas):
                 self.create_image(right - 15, y + 16, image=icon(self, "check", GREEN, 16))
             elif not show:
                 label(self, l + 11, y + 16, str(index + 1), 12, self.accent)
+
+    def _tile(self, pet, index, bounds, enabled):
+        uid = pet, "flip", index
+        if uid not in self.buttons:
+            self.buttons[uid] = PanelButton("", partial(self._act, pet, "flip", index))
+        button = self.buttons[uid]
+        button.configure(text=str(index + 1), state="normal" if enabled else "disabled")
+        self.bounds[button] = bounds
+
+    def _lobby(self, pet, p, x, r, bottom):
+        heading(self, x, 103, "训练属性", 17, self.accent)
+        skill = self.skill[pet]
+        for i, (key, name) in enumerate(SKILLS.items()):
+            self._action(
+                "skill",
+                key,
+                f"{name}  Lv.{p.level(key)}",
+                x + 106 + i * 103,
+                103,
+                95,
+                self.accent,
+                base=None if skill == key else SOFT,
+            )
+        label(self, r, 103, f"今日已领  {p.wins} / {DAILY_WINS}", 13, SUB, True, "e")
+        w = (r - x - 12) / 2
+        h = (bottom - 256) / 2
+        styles = {
+            "train": ("#edf0ff", VIOLET, "开始翻牌"),
+            "lights": ("#fff4da", GOLD, "点亮星星"),
+            "math": ("#e2f8f4", GREEN, "开始答题"),
+            "slide": ("#ffecf5", ROSE, "开始拼图"),
+        }
+        for i, (mode, (name, art, goal)) in enumerate(GAMES.items()):
+            row, col = divmod(i, 2)
+            l, y = x + col * (w + 12), 134 + row * (h + 12)
+            b = y + h
+            bg, accent, play = styles[mode]
+            box(self, l, y, l + w, b, bg, 16)
+            mid = (y + b - 47) / 2
+            self._picture(art, 76, l + 57, mid)
+            label(self, l + 112, mid - 13, name, 18, INK, True)
+            label(self, l + 112, mid + 14, goal, 13, SUB)
+            self._action(
+                mode, skill, play if p.wins < DAILY_WINS else "自由练习", l + 18, b - 32, w - 36, accent
+            )
+        game = p.game
+        if game:
+            mode = game.get("mode", "train")
+            outcome = "过关" if game["result"] == "win" else "未过关"
+            unit = "回合" if mode == "train" else "步"
+            score = f"答对 {game['score']} 题" if mode == "math" else f"{game['turns']} {unit}"
+            info = f"上局  ·  {GAMES[mode][0]}    {score}    {outcome}"
+        else:
+            info = "选择一项训练属性，再挑一个喜欢的游戏吧"
+        label(self, (x + r) / 2, bottom - 85, info, 14, SUB, True, "center")
+
+    def _challenge(self, pet, game, x, r, bottom):
+        mode = game["mode"]
+        turns = game["turns"]
+        skill = SKILLS[game["skill"]]
+        if mode == "math":
+            label(
+                self,
+                r,
+                104,
+                f"{skill}训练    第 {turns + 1} / 6 题    已答对 {game['score']} 题",
+                14,
+                SUB,
+                anchor="e",
+            )
+            mid = (bottom + 60) / 2
+            box(self, x, 135, r, bottom - 76, "#e5f9f6", 18)
+            self._picture("calculator", 76, (x + r) / 2, mid - 121)
+            label(self, (x + r) / 2, mid - 56, game["prompt"] + " = ?", 36, INK, True, "center")
+            w = (r - x - 100) / 2
+            for i, n in enumerate(game["choices"]):
+                row, col = divmod(i, 2)
+                self._action("flip", i, str(n), x + 40 + col * (w + 20), mid + 14 + row * 55, w, GREEN)
+            label(self, (x + r) / 2, mid + 127, GAMES[mode][2] + " 即可过关", 15, GREEN, True, "center")
+            return
+        slide = mode == "slide"
+        board = game["board"]
+        limit = 60 if slide else 12
+        label(self, r, 104, f"{skill}训练    剩余 {limit - turns} 步", 14, SUB, anchor="e")
+        cy = (bottom + 58) / 2
+        cx = (x + r + 318) / 2
+        if slide:
+            self._picture(pet + "target", 96, cx, cy - 80)
+            title = "还原这张画像"
+            lines = ("点击空格旁的拼图移动", "按 1 到 8 排列，右下留空")
+        else:
+            self._picture("lamp", 56, cx, cy - 79)
+            title = f"已点亮  {sum(board)} / 9"
+            lines = ("点击星星会切换它和", "上、下、左、右的亮暗", "全部点亮即可过关")
+        label(self, cx, cy + 2, title, 18, INK, True, "center")
+        for i, line in enumerate(lines):
+            label(self, cx, cy + 40 + 25 * i, line, 14, SUB, anchor="center")
+        for i, value in enumerate(board):
+            row, col = divmod(i, 3)
+            l, y = x + 10 + col * 102, cy - 151 + row * 102
+            self._tile(pet, i, (l, y, l + 98, y + 98), not slide or i in neighbors(board.index(8)))
+            if slide:
+                box(self, l, y, l + 98, y + 98, SOFT, 6, LINE)
+                if value != 8:
+                    self._picture(pet + str(value), 96, l + 49, y + 49)
+                    box(self, l + 4, y + 4, l + 25, y + 25, "white", 6)
+                    label(self, l + 14, y + 14, str(value + 1), 12, self.accent, True, "center")
+            else:
+                box(self, l, y, l + 98, y + 98, "#ffedb4" if value else "#394477", 15)
+                if value:
+                    self._picture("lamp", 56, l + 49, y + 49)
+                else:
+                    label(self, l + 49, y + 49, "☆", 32, "#b3bff5", True, "center")
