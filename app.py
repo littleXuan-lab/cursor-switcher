@@ -41,6 +41,9 @@ DANGER = "#ef4444"
 
 FONT_FAMILY = "Microsoft YaHei UI"
 
+# Only the two built-in character themes have a matching desktop pet.
+PET_THEMES = {"builtin_01_qingxue": "晴雪", "builtin_02_qianxiao": "千筱"}
+
 
 def enable_hidpi() -> None:
     try:
@@ -201,7 +204,7 @@ class CursorSwitcherApp(tk.Tk):
 
         tk.Label(
             left_box,
-            text="25 套鼠标主题一键秒换 · 内置 60FPS 桌面宠物与一键套装联动",
+            text="25 套鼠标主题 · 晴雪与千筱支持一键联动",
             font=(FONT_FAMILY, 8),
             fg=TEXT_MUTED,
             bg=BG_SURFACE,
@@ -419,8 +422,10 @@ class CursorSwitcherApp(tk.Tk):
         self.insp_desc.pack(fill="x", pady=(4, 10))
 
         # 主 CTA：一键应用
+        actions = tk.Frame(pad, bg=BG_SURFACE)
+        actions.pack(fill="x", pady=(0, 10))
         self.insp_apply_btn = tk.Button(
-            pad,
+            actions,
             text="⚡ 一键应用此主题",
             font=(FONT_FAMILY, 10, "bold"),
             bg=PRIMARY,
@@ -433,7 +438,14 @@ class CursorSwitcherApp(tk.Tk):
             cursor="hand2",
             command=self._apply_selected_theme,
         )
-        self.insp_apply_btn.pack(fill="x", pady=(0, 10))
+        self.insp_apply_btn.pack(side="left", fill="x", expand=True)
+        self.link_buttons = {}
+        for mode, label in (("bongo_desk", "光标 + 桌台"), ("full_pet", "光标 + 巡逻")):
+            self.link_buttons[mode] = tk.Button(
+                actions, text=label, font=(FONT_FAMILY, 9, "bold"), cursor="hand2",
+                relief="flat", bd=0, padx=4, pady=8,
+                command=lambda m=mode: self._apply_pet_theme(self.selected_theme, m),
+            )
 
         # 15 种光标完整预览网格（5列 x 3行，高DPI下完整呈现无遮挡）
         tk.Label(
@@ -564,8 +576,8 @@ class CursorSwitcherApp(tk.Tk):
 
     def _reload_themes(self, select_first: bool = False, select_id: Optional[str] = None) -> None:
         disk_themes = ce.load_themes_from_dir(THEMES_DIR)
-        featured_oc = [t for t in disk_themes if t.id in ("builtin_01_qingxue", "builtin_02_qianxiao")]
-        other_builtin = [t for t in disk_themes if t.category == "builtin" and t.id not in ("builtin_01_qingxue", "builtin_02_qianxiao")]
+        featured_oc = [t for t in disk_themes if t.id in PET_THEMES]
+        other_builtin = [t for t in disk_themes if t.category == "builtin" and t.id not in PET_THEMES]
         opensource = [t for t in disk_themes if t.category == "opensource"]
         custom = [t for t in disk_themes if t.category == "custom"]
         system = ce.get_system_themes()
@@ -580,7 +592,8 @@ class CursorSwitcherApp(tk.Tk):
                     self._select_theme(t)
                     return
         if select_first and self.filtered_themes:
-            self._select_theme(self.filtered_themes[0])
+            active = next((t for t in self.filtered_themes if t.id == self.active_theme_id), None)
+            self._select_theme(active or self.filtered_themes[0])
         elif self.selected_theme:
             still = next((t for t in self.themes if t.id == self.selected_theme.id), None)
             if still:
@@ -801,7 +814,17 @@ class CursorSwitcherApp(tk.Tk):
                 cursor="hand2",
                 command=lambda t=theme: self._apply_theme(t),
             )
-            apply_btn.pack(fill="x")
+            if theme.id in PET_THEMES:
+                apply_btn.configure(text="仅换光标", bg=BG_SUBTLE, fg=TEXT_SECONDARY)
+                apply_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
+                tk.Button(
+                    btn_row, text="光标 + 巡逻", font=(FONT_FAMILY, 9, "bold"),
+                    bg=theme.accent, fg="white", activebackground=PRIMARY_HOVER,
+                    activeforeground="white", relief="flat", bd=0, pady=5, cursor="hand2",
+                    command=lambda t=theme: self._apply_pet_theme(t, "full_pet"),
+                ).pack(side="left", fill="x", expand=True)
+            else:
+                apply_btn.pack(fill="x")
 
             for w in (card, stage, icons_row, meta_row, name_lbl, badge, desc_lbl):
                 self._bind_card_events(w, theme)
@@ -835,7 +858,20 @@ class CursorSwitcherApp(tk.Tk):
             repo_short = theme.source_repo.replace("https://github.com/", "")
             desc_text = f"{desc_text}\n来源：{repo_short}"
         self.insp_desc.configure(text=desc_text)
-        self.insp_apply_btn.configure(bg=theme.accent)
+        linked = theme.id in PET_THEMES
+        self.insp_apply_btn.configure(
+            text="仅换光标" if linked else "⚡ 一键应用此主题",
+            font=(FONT_FAMILY, 9 if linked else 10, "bold"),
+            bg=BG_SUBTLE if linked else theme.accent, fg=TEXT_SECONDARY if linked else "white",
+        )
+        for mode, button in self.link_buttons.items():
+            if linked:
+                primary = mode == "full_pet"
+                button.configure(bg=theme.accent if primary else theme.preview_bg,
+                                 fg="white" if primary else TEXT_PRIMARY)
+                button.pack(side="left", fill="x", expand=True, padx=(5, 0))
+            else:
+                button.pack_forget()
 
         # 用主题自己的预览底色呈现 15 种光标（深色主题如黑金/赛博霓虹更清晰）
         stage_bg = theme.preview_bg
@@ -883,7 +919,27 @@ class CursorSwitcherApp(tk.Tk):
     # 核心操作：应用主题 / 改尺寸 / 导入 / 恢复 / 删除
     # ==========================================================================
 
-    def _apply_theme(self, theme: ce.CursorTheme) -> None:
+    def _apply_pet_theme(self, theme: Optional[ce.CursorTheme], mode: str) -> None:
+        if not theme or theme.id not in PET_THEMES or mode not in ("full_pet", "bongo_desk"):
+            return
+        if not self._apply_theme(theme):
+            return
+        # Avoid applying a preset outfit or desk skin when only changing view.
+        patrol = mode == "full_pet"
+        commands = [pb.IDM_VIEW_FULL_PET, pb.IDM_PATROL_NOW] if patrol else [pb.IDM_VIEW_BONGO_DESK]
+        if theme.id == "builtin_02_qianxiao":
+            ok = pb.control_qianxiao(*commands)
+        else:
+            ok = pb.send_pet_commands(commands, auto_start=True)
+        name = PET_THEMES[theme.id]
+        if ok:
+            label = "全身巡逻" if patrol else "敲键盘桌台"
+            self._set_status(f"已应用「{theme.name}」并为{name}开启{label}。在「桌面宠物」里可以换装或关闭。")
+        else:
+            self._set_status(f"已应用「{theme.name}」，但{name}未响应。请在「桌面宠物」里检查运行状态。")
+        self.after(350, self._refresh_pet_ui)
+
+    def _apply_theme(self, theme: ce.CursorTheme) -> bool:
         self._select_theme(theme)
         try:
             scheme_source = 2 if theme.category == "system" else 1
@@ -896,10 +952,14 @@ class CursorSwitcherApp(tk.Tk):
                 self._set_status(f"✅ 已立即应用「{theme.name}」鼠标样式！移动鼠标即可体验。")
             else:
                 self._set_status(f"⚠️ 已写入「{theme.name}」，但系统广播返回异常，请检查权限。")
+            previous = self.active_theme_id
             self._detect_active_theme()
-            self._render_cards()
+            if self.active_theme_id != previous:
+                self._render_cards()
+            return bool(ok)
         except Exception as exc:
             messagebox.showerror("应用失败", f"切换鼠标样式时出错：\n{exc}")
+            return False
 
     def _apply_selected_theme(self) -> None:
         if self.selected_theme:
@@ -1643,8 +1703,11 @@ class CursorSwitcherApp(tk.Tk):
         # 1. 切换对应的鼠标样式
         cid = str(combo["cursor_id"])
         target_theme = next((t for t in self.themes if t.id == cid), None)
-        if target_theme:
-            self._apply_theme(target_theme)
+        if not target_theme:
+            self._set_status("缺少套装对应的光标主题，已取消联动。")
+            return
+        if not self._apply_theme(target_theme):
+            return
         # 2. 同步切换桌面宠物为 Bongo 桌台 + 对应服装 + 对应桌台皮肤
         cmds = [int(combo["outfit_cmd"]), int(combo["skin_cmd"])]
         if combo.get("pet") == "qianxiao":
