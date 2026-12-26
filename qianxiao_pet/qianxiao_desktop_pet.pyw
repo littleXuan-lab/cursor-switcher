@@ -321,6 +321,14 @@ IDM_SCALE_100 = 3002
 IDM_SCALE_125 = 3003
 IDM_SCALE_150 = 3004
 
+IDM_VIEW_BONGO_DESK = 2021
+IDM_VIEW_FULL_PET = 2022
+IDM_PATROL_NOW = 1008
+PATROL_MODES = {2011: ("free","自由漫游"), 2012: ("window","沿窗口巡逻"), 2013: ("taskbar","沿任务栏巡逻")}
+PATROL_OPTIONS = {2001: ("auto_patrol","自动巡逻"), 2002: ("eye_tracking","眼神追踪"),
+                  2007: ("bongo_lock","锁定打字陪伴"), 2008: ("show_keydeck","显示迷你键盘")}
+PATROL_ACTIONS = {1001: ("idle",12), 1002: ("waving",1.5), 1003: ("jumping",.65),
+                  1004: ("failed",1.5), 1005: ("working",8), 1006: ("review",6), 1007: ("waiting",6)}
 IDM_HOME = 4001
 IDM_EXIT = 4099
 
@@ -434,7 +442,12 @@ def create_hicon_from_pil(rgba_img: Image.Image, size: int = 32) -> HICON:
     return hicon
 
 
-class QianxiaoPetApp:
+from patrol import PatrolMixin
+
+
+class QianxiaoPetApp(PatrolMixin):
+    _work_area = staticmethod(get_work_area_for_point)
+
     def __init__(self):
         self.base_dir = os.path.dirname(os.path.abspath(__file__))
         if self.base_dir not in sys.path:
@@ -445,6 +458,12 @@ class QianxiaoPetApp:
         self.cfg = {
             "scale": 1.0,
             "desk_skin": "sakura",
+            "pet_view": "bongo_desk",
+            "auto_patrol": True,
+            "eye_tracking": True,
+            "bongo_lock": False,
+            "show_keydeck": True,
+            "move_mode": "free",
             "outfit_id": "pink_coat",
             "always_on_top": True,
             "show_bubbles": True,
@@ -513,6 +532,7 @@ class QianxiaoPetApp:
         self.bubble_start = 0.0
         self.bubble_until = 0.0
 
+        self._init_patrol()
         self._wndproc_ref = WNDPROC(self._wndproc)
 
     def _load_font(self, size: int):
@@ -623,6 +643,7 @@ class QianxiaoPetApp:
                 self.desk_key_glow[vk] = now + 0.16
                 if vk not in self.prev_vks_down:
                     triggered += 1
+                    self.last_side = side
                     triggered_label = lbl
                     self.bongo_desk.notify_key_hit(vk, side, now, curr_kps)
                 else:
@@ -636,6 +657,7 @@ class QianxiaoPetApp:
                 triggered += 1
                 if triggered_label is None:
                     triggered_label = "LMB"
+                self.last_side = "R"
                 self.bongo_desk.notify_mouse_click()
         if rmb_now:
             self.rmb_glow_until = now + 0.16
@@ -643,6 +665,7 @@ class QianxiaoPetApp:
                 triggered += 1
                 if triggered_label is None:
                     triggered_label = "RMB"
+                self.last_side = "R"
                 self.bongo_desk.notify_mouse_click()
 
         self.prev_vks_down = curr_down
@@ -654,6 +677,7 @@ class QianxiaoPetApp:
                 del self.desk_key_glow[k]
 
         if triggered > 0:
+            self.last_input_t = now
             self.total_hits += triggered
             self.recent_hits.extend([now] * triggered)
             if triggered_label:
@@ -711,6 +735,9 @@ class QianxiaoPetApp:
             look_tx = max(-1.0, min(1.0, (pt.x - head_x) / 480.0))
             look_ty = max(-1.0, min(1.0, (pt.y - head_y) / 360.0))
 
+        if self.roaming:
+            self._render_roaming(now, dt, bubble_alpha, look_tx, look_ty)
+            return
         kps = len(self.recent_hits) / 1.5
         forced_expr = self.desk_expr_override if (self.desk_expr_override and now < self.desk_expr_until) else None
         talking = bool(self.bubble_text and bubble_alpha > 0.35)
@@ -740,6 +767,20 @@ class QianxiaoPetApp:
 
         menu = user32.CreatePopupMenu()
 
+        for mid, active, label in ((IDM_VIEW_BONGO_DESK, not self.roaming, "敲键盘桌台模式"),
+                                   (IDM_VIEW_FULL_PET, self.roaming, "全身自由巡逻模式")):
+            user32.AppendMenuW(menu, MF_STRING | (MF_CHECKED if active else 0), mid, label)
+        user32.AppendMenuW(menu, MF_STRING, IDM_PATROL_NOW, "立刻巡逻")
+        motion_menu = user32.CreatePopupMenu()
+        for mid, (mode, label) in PATROL_MODES.items():
+            flag = MF_CHECKED if self.cfg["move_mode"] == mode else 0
+            user32.AppendMenuW(motion_menu, MF_STRING | flag, mid, label)
+        user32.AppendMenuW(motion_menu, MF_SEPARATOR, 0, None)
+        for mid, (key, label) in PATROL_OPTIONS.items():
+            flag = MF_CHECKED if self.cfg[key] else 0
+            user32.AppendMenuW(motion_menu, MF_STRING | flag, mid, label)
+        user32.AppendMenuW(menu, MF_POPUP, motion_menu, "巡逻设置")
+        user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
         outfit_menu = user32.CreatePopupMenu()
         cur_o = self.cfg.get("outfit_id", "pink_coat")
         outfits_avail = []
@@ -809,7 +850,44 @@ class QianxiaoPetApp:
         if cmd:
             self._handle_command(cmd)
 
+    def _set_view(self, full):
+        if self.roaming == full:
+            return
+        self.cfg["pet_view"] = "full_pet" if full else "bongo_desk"
+        self._resize_view()
+        if full:
+            self.set_state("waving", 1.2)
+        self.show_bubble("千筱要去散步啦～" if full else "回来陪你敲键盘啦～", 2.2)
+
     def _handle_command(self, cmd: int):
+        if cmd in (IDM_VIEW_FULL_PET, IDM_VIEW_BONGO_DESK):
+            self._set_view(cmd == IDM_VIEW_FULL_PET)
+            self._save_config()
+            return
+        if cmd in PATROL_OPTIONS:
+            key, _ = PATROL_OPTIONS[cmd]
+            self.cfg[key] = not self.cfg[key]
+            if key == "auto_patrol" and not self.cfg[key]:
+                self.set_state("idle", 6)
+            if key == "bongo_lock" and self.cfg[key]:
+                self.cfg["keymap_enabled"] = True
+                self.set_state("idle", 6)
+            self._save_config()
+            return
+        if cmd in PATROL_MODES or cmd == IDM_PATROL_NOW or cmd in PATROL_ACTIONS:
+            self._set_view(True)
+            self.last_input_t = 0
+            if cmd in PATROL_MODES:
+                self.cfg["move_mode"], label = PATROL_MODES[cmd]
+                self._drop()
+                self.show_bubble(label, 2)
+            elif cmd == IDM_PATROL_NOW:
+                self.cfg["bongo_lock"] = False
+                self._start_patrol()
+            else:
+                self.set_state(*PATROL_ACTIONS[cmd])
+            self._save_config()
+            return
         if cmd in (IDM_OUTFIT_PINK_COAT, IDM_OUTFIT_XMAS_SNOW, IDM_OUTFIT_BERRY_MAID, IDM_OUTFIT_NEXT):
             outfits_dir = os.path.join(self.base_dir, "bongo_assets", "outfits")
             o_order = [o for o in ("pink_coat", "xmas_snow", "berry_maid") if os.path.isdir(os.path.join(outfits_dir, o))]
@@ -856,18 +934,15 @@ class QianxiaoPetApp:
             self.show_bubble("新桌台换好啦，超可爱对吧～", 2.4)
         elif cmd in (IDM_SCALE_075, IDM_SCALE_100, IDM_SCALE_125, IDM_SCALE_150):
             smap = {IDM_SCALE_075: 0.75, IDM_SCALE_100: 1.00, IDM_SCALE_125: 1.25, IDM_SCALE_150: 1.50}
-            old_cx = self.canvas_w * 0.5
-            old_h = self.canvas_h
             self.cfg["scale"] = smap[cmd]
             self.bongo_desk.set_scale(self.cfg["scale"])
-            self.canvas_w = self.bongo_desk.canvas_w
-            self.canvas_h = self.bongo_desk.canvas_h
-            self.pos_x += old_cx - self.canvas_w * 0.5
-            self.pos_y += old_h - self.canvas_h
-            self._recreate_dib_buffer()
+            self._resize_view()
             self._save_config()
         elif cmd == IDM_TOGGLE_KEYMAP:
             self.cfg["keymap_enabled"] = not self.cfg.get("keymap_enabled", True)
+            if not self.cfg["keymap_enabled"]:
+                self.cfg["bongo_lock"] = False
+                self.deck_alpha = self.last_input_t = 0
             self._save_config()
             self.show_bubble("键鼠映射已开启！" if self.cfg["keymap_enabled"] else "键鼠映射已暂停。", 2.2)
         elif cmd == IDM_TOGGLE_BUBBLE:
@@ -887,7 +962,8 @@ class QianxiaoPetApp:
             qx_running = any(user32.FindWindowW(c, None) for c in ("GuQingxueStandalonePetWndClass", "CursorSwitcherDesktopPetWndClass"))
             right_margin = 660 if qx_running else 90
             self.pos_x = float(max(wa_l + 24, wa_r - self.canvas_w - right_margin))
-            self.pos_y = float(wa_b - self.canvas_h + int(round(6 * self.cfg["scale"])))
+            self._reset_motion()
+            self.pos_y = float(wa_b-self.foot_y_canvas)
             self.show_bubble("千筱回来啦！", 2.2)
         elif cmd == IDM_EXIT:
             user32.DestroyWindow(self.hwnd)
@@ -916,6 +992,7 @@ class QianxiaoPetApp:
                 user32.GetCursorPos(ctypes.byref(pt))
                 if not self.dragging and math.hypot(pt.x - self.down_screen[0], pt.y - self.down_screen[1]) > 6:
                     self.dragging = True
+                    self._reset_motion()
                 if self.dragging:
                     self.pos_x = pt.x - self.drag_offset[0]
                     self.pos_y = pt.y - self.drag_offset[1]
@@ -928,6 +1005,8 @@ class QianxiaoPetApp:
             self.dragging = False
             user32.ReleaseCapture()
             if was_dragging:
+                if self.roaming:
+                    self._drop()
                 self.desk_expr_override = "wink"
                 self.desk_expr_until = time.perf_counter() + 1.4
                 self.show_bubble(random.choice(LINES_DROP), 2.4)
@@ -935,12 +1014,16 @@ class QianxiaoPetApp:
                 self.desk_expr_override = "wink" if (self.click_count % 2 == 0) else "happy"
                 self.desk_expr_until = time.perf_counter() + 1.8
                 self.click_count += 1
+                if self.roaming:
+                    self.set_state("jumping" if self.click_count % 3 == 0 else "waving", 1.4)
                 self.show_bubble(random.choice(LINES_CLICK), 2.8)
             return 0
         elif msg == WM_LBUTTONDBLCLK:
             self.mouse_down = False
             self.dragging = False
             user32.ReleaseCapture()
+            if self.roaming:
+                self.set_state("failed", 1.5)
             self.desk_expr_override = "flustered"
             self.desk_expr_until = time.perf_counter() + 2.2
             self.show_bubble(random.choice(LINES_DOUBLE_CLICK), 3.0)
@@ -958,12 +1041,16 @@ class QianxiaoPetApp:
                 self._show_context_menu()
             elif ev in (WM_LBUTTONUP, WM_LBUTTONDBLCLK):
                 self._apply_topmost()
+                if self.roaming:
+                    self.set_state("waving", 1.4)
                 self.desk_expr_override = "wink"
                 self.desk_expr_until = time.perf_counter() + 1.6
                 self.show_bubble("千筱在这里哦～", 2.2)
             return 0
         elif msg == WM_WAKEUP:
             self._apply_topmost()
+            if self.roaming:
+                self.set_state("waving", 1.4)
             self.desk_expr_override = "wink"
             self.desk_expr_until = time.perf_counter() + 1.6
             self.show_bubble("千筱已经在桌面上啦！", 2.4)
@@ -1012,7 +1099,7 @@ class QianxiaoPetApp:
 
         self.desk_expr_override = "wink"
         self.desk_expr_until = time.perf_counter() + 2.2
-        self.show_bubble(LINES_WELCOME[0], 3.8)
+        self.show_bubble("千筱来陪你散步啦～" if self.roaming else LINES_WELCOME[0], 3.8)
         self._tick()
 
         user32.SetTimer(self.hwnd, 1, 16, None)

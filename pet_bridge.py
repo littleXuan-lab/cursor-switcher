@@ -52,6 +52,9 @@ IDM_TOGGLE_BONGO_LOCK = 2007
 IDM_TOGGLE_KEYDECK = 2008
 IDM_RESET_HITS = 2009
 
+IDM_MODE_FREE = 2011
+IDM_MODE_WINDOW = 2012
+IDM_MODE_TASKBAR = 2013
 IDM_VIEW_BONGO_DESK = 2021
 IDM_VIEW_FULL_PET = 2022
 
@@ -186,6 +189,16 @@ user32.SendMessageTimeoutW.argtypes = [
     ctypes.c_uint, ctypes.c_uint, ctypes.POINTER(ctypes.c_size_t),
 ]
 user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+
+
+def qianxiao_view() -> str:
+    try:
+        cfg = json.loads((QIANXIAO_DIR / "config.json").read_text(encoding="utf-8-sig"))
+        if isinstance(cfg, dict) and cfg.get("pet_view") == "full_pet":
+            return "full_pet"
+    except (OSError, ValueError):
+        pass
+    return "bongo_desk"
 
 
 def qianxiao_hwnd() -> Optional[int]:

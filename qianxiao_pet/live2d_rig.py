@@ -391,6 +391,7 @@ class Live2DCharacterRig:
         ry = yy / self.sc
         desk_cut = 266.0 + (rx - 60.0) * 0.055
         sc_torso = self._scale_rgba(torso_o, n)
+        self.s_full_torso_pm = to_premul_u8(sc_torso)
         sc_torso[ry > desk_cut + 22.0] = 0
         self.s_torso_armless_pm = to_premul_u8(sc_torso)
         self.s_arms_pm = {ak: to_premul_u8(self._scale_rgba(a_arr, n)) for ak, a_arr in arms_o.items()}

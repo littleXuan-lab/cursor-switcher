@@ -1225,7 +1225,7 @@ class CursorSwitcherApp(tk.Tk):
                 highlightthickness=1,
                 cursor="hand2",
             )
-            card.grid(row=r, column=c, sticky="nsew", padx=4, pady=4)
+            card.grid(row=r, column=c, sticky="nsew", padx=4, pady=2)
             combo_grid.grid_columnconfigure(c, weight=1, uniform="combo_c")
             combo_grid.grid_rowconfigure(r, weight=1, uniform='combo_rows')
 
@@ -1233,7 +1233,7 @@ class CursorSwitcherApp(tk.Tk):
             bar = tk.Frame(card, bg=accent, height=4)
             bar.pack(fill="x")
 
-            inner = tk.Frame(card, bg=BG_SUBTLE, padx=6, pady=3)
+            inner = tk.Frame(card, bg=BG_SUBTLE, padx=6, pady=1)
             inner.pack(fill="both", expand=True)
 
             top_l = tk.Frame(inner, bg=BG_SUBTLE)
@@ -1271,7 +1271,7 @@ class CursorSwitcherApp(tk.Tk):
             )
             # Preserve the action at compact window heights.
             def fit_description(event, desc=d_lbl, title=top_l):
-                if event.height >= title.winfo_reqheight() + desc.winfo_reqheight() + 6:
+                if event.height >= title.winfo_reqheight() + desc.winfo_reqheight() + 2:
                     if not desc.winfo_manager():
                         desc.pack(fill="x")
                 else:
@@ -1490,10 +1490,33 @@ class CursorSwitcherApp(tk.Tk):
         for name, cmd in pb.QIANXIAO_OUTFITS:
             tk.Button(row, text=name, bg="#fff1f5", fg="#9d174d", **style,
                       command=lambda c=cmd: self._qianxiao_cmd(c)).pack(side="left", fill="x", expand=True, padx=2)
+        # Keep both mode buttons accessible beside the avatar.
+        view_row = tk.Frame(controls, bg=BG_SURFACE)
+        view_row.pack(fill="x", pady=(5, 0))
+        self.qianxiao_modes = {}
+        for key, name, cmd in (("bongo_desk", "敲键盘桌台", pb.IDM_VIEW_BONGO_DESK),
+                               ("full_pet", "全身巡逻", pb.IDM_VIEW_FULL_PET)):
+            button = tk.Button(view_row, text=name, **style, command=lambda c=cmd: self._qianxiao_cmd(c))
+            button.pack(side="left", fill="x", expand=True, padx=2)
+            self.qianxiao_modes[key] = button
+        tk.Button(view_row, text="立刻巡逻", bg=BG_SUBTLE, fg=TEXT_PRIMARY, **style,
+                  command=lambda: self._qianxiao_cmd(pb.IDM_PATROL_NOW)).pack(side="left", padx=(4, 0))
         more = tk.Menubutton(row, text="更多 ▾", bg=BG_SUBTLE, fg=TEXT_PRIMARY, **style)
         menu = tk.Menu(more, tearoff=False)
         more.configure(menu=menu)
         more.pack(side="left", padx=(4, 0))
+        patrol = tk.Menu(menu, tearoff=False)
+        for name, cmd in (("自由漫游", pb.IDM_MODE_FREE), ("沿窗口巡逻", pb.IDM_MODE_WINDOW),
+                          ("沿任务栏巡逻", pb.IDM_MODE_TASKBAR)):
+            patrol.add_command(label=name, command=lambda c=cmd: self._qianxiao_cmd(c))
+        patrol.add_separator()
+        for name, cmd in (("切换自动巡逻", pb.IDM_TOGGLE_PATROL), ("切换眼神追踪", pb.IDM_TOGGLE_EYE),
+                          ("切换打字锁定", pb.IDM_TOGGLE_BONGO_LOCK), ("切换迷你键盘", pb.IDM_TOGGLE_KEYDECK)):
+            patrol.add_command(label=name, command=lambda c=cmd: self._qianxiao_cmd(c))
+        menu.add_cascade(label="巡逻设置", menu=patrol)
+        menu.add_command(label="挥手", command=lambda: self._qianxiao_cmd(pb.IDM_STATE_WAVE))
+        menu.add_command(label="跳跃", command=lambda: self._qianxiao_cmd(pb.IDM_STATE_JUMP))
+        menu.add_separator()
         for name, cmd in [("樱雪初晴", 2031), ("冰晶蓝", 2032), ("极夜霓虹", 2033),
                           ("抹茶拿铁", 2034), ("冬日暖咖", 2035)]:
             menu.add_command(label=name, command=lambda c=cmd: self._qianxiao_cmd(c))
@@ -1514,6 +1537,10 @@ class CursorSwitcherApp(tk.Tk):
 
     def _refresh_pet_ui(self) -> None:
         q_running = bool(pb.qianxiao_hwnd())
+        view = pb.qianxiao_view()
+        for key, button in self.qianxiao_modes.items():
+            button.configure(bg=PRIMARY if key == view else BG_SUBTLE,
+                             fg="white" if key == view else TEXT_PRIMARY)
         self.qianxiao_status.configure(text="运行中" if q_running else "未启动",
                                       bg=SUCCESS_BG if q_running else BG_SUBTLE,
                                       fg="#047857" if q_running else TEXT_MUTED)
@@ -1621,7 +1648,7 @@ class CursorSwitcherApp(tk.Tk):
         # 2. 同步切换桌面宠物为 Bongo 桌台 + 对应服装 + 对应桌台皮肤
         cmds = [int(combo["outfit_cmd"]), int(combo["skin_cmd"])]
         if combo.get("pet") == "qianxiao":
-            ok = pb.control_qianxiao(*cmds)
+            ok = pb.control_qianxiao(pb.IDM_VIEW_BONGO_DESK, *cmds)
         else:
             ok = pb.send_pet_commands([pb.IDM_VIEW_BONGO_DESK, *cmds], auto_start=True)
         if ok:
