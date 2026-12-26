@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Gu Qingxue · 60 FPS Live2D 2.5D Rig, Physics Engine & 6 Real Character Outfits!
+Desktop Pet · 60 FPS Live2D 2.5D Rig, Physics Engine & Real Character Outfits!
 - Continuous 60fps chest breathing (scaleY/scaleX/shoulder float)
 - Real-time 2.5D cursor-tracking head turn (ParamAngleX/Y/Z + 3D perspective cheek foreshortening)
 - True multi-plane depth parallax: Back Hair (-0.35x + wave-mesh sway) < Torso (0x) < Head (+1.0x) < Front Bangs (+1.45x + spring lag)
@@ -106,7 +106,7 @@ OUTFIT_LEGACY_ALIAS = {
 
 def recolor_garment_body(body_rgba: np.ndarray, gmask: np.ndarray, outfit: dict, apply_accessory: bool = True) -> np.ndarray:
     """
-    Re-tailor Gu Qingxue's jacket, stripes, turtleneck/cuffs & hairband while preserving 100% of
+    Re-tailor the character's jacket, stripes, turtleneck/cuffs & hairband while preserving 100% of
     her hand-drawn cel-shading folds, highlights, and dark #263449 ink contours!
     """
     if not outfit.get("recolor", False):

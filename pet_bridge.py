@@ -1,6 +1,6 @@
 """
-顾晴雪独立桌宠 · Win32 控制桥接模块
-- 启动 / 唤起 / 关闭内置 desktop_pet/qingxue_desktop_pet.pyw
+桌面宠物 · Win32 控制桥接模块
+- 启动 / 唤起 / 关闭内置 desktop_pet/desktop_pet.pyw
 - 通过 WM_COMMAND / WM_WAKEUP 实时切换服装、桌台皮肤、形态、缩放与互动动作
 - 提供「鼠标样式 + 桌宠服装 + 桌台皮肤」一键套装联动配置
 """
@@ -18,10 +18,10 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 PET_DIR = Path(__file__).resolve().parent / "desktop_pet"
-PET_SCRIPT = PET_DIR / "qingxue_desktop_pet.pyw"
+PET_SCRIPT = PET_DIR / "desktop_pet.pyw"
 PET_CONFIG = PET_DIR / "config.json"
 
-WND_CLASS = "GuQingxueStandalonePetWndClass"
+WND_CLASS = "CursorSwitcherDesktopPetWndClass"
 WM_CLOSE = 0x0010
 WM_COMMAND = 0x0111
 WM_USER = 0x0400
@@ -29,7 +29,7 @@ WM_WAKEUP = WM_USER + 21
 WM_PING_BUNDLED = WM_USER + 22
 BUNDLED_PING_MAGIC = 0x5158
 
-# 与 desktop_pet/qingxue_desktop_pet.pyw 保持一致的命令 ID
+# 与 desktop_pet/desktop_pet.pyw 保持一致的命令 ID
 IDM_STATE_IDLE = 1001
 IDM_STATE_WAVE = 1002
 IDM_STATE_JUMP = 1003
@@ -116,7 +116,7 @@ TOGGLES: List[Tuple[str, str, int]] = [
     ("bongo_lock", "锁定桌台", IDM_TOGGLE_BONGO_LOCK),
 ]
 
-# 「鼠标样式 + 顾晴雪服装 + 手绘桌台」一键套装联动
+# 「鼠标样式 + 桌宠服装 + 手绘桌台」一键套装联动
 THEME_COMBOS: List[Dict[str, object]] = [
     {
         "name": "⚡ 极夜赛博套装",
@@ -193,7 +193,7 @@ def is_bundled_pet_responsive(hwnd: Optional[int] = None) -> bool:
 
 
 def is_pet_available() -> bool:
-    return PET_SCRIPT.is_file() and (PET_DIR / "gu-qingxue.codex-pet").is_file()
+    return PET_SCRIPT.is_file() and (PET_DIR / "default.codex-pet").is_file()
 
 
 def get_pet_hwnd() -> Optional[int]:
@@ -251,7 +251,7 @@ def read_pet_config() -> Dict[str, object]:
 
 
 def start_pet(wait_ready: bool = True, timeout: float = 4.0) -> bool:
-    """启动内置顾晴雪桌宠；若已在运行则直接唤醒招手。"""
+    """启动内置桌面宠物；若已在运行则直接唤醒招手。"""
     hwnd = get_pet_hwnd()
     if hwnd:
         user32.PostMessageW(hwnd, WM_WAKEUP, 0, 0)
@@ -279,7 +279,7 @@ def start_pet(wait_ready: bool = True, timeout: float = 4.0) -> bool:
 
 
 def stop_pet(timeout: float = 2.0) -> bool:
-    """优雅关闭当前运行中的顾晴雪桌宠。"""
+    """优雅关闭当前运行中的桌面宠物。"""
     hwnd = get_pet_hwnd()
     if not hwnd:
         return True
@@ -315,7 +315,7 @@ def wake_pet() -> bool:
 
 
 def send_pet_commands(cmd_ids: List[int], auto_start: bool = True) -> bool:
-    """向运行中的顾晴雪桌宠发送一个或多个控制命令（若检测到旧版外部进程会自动无缝切换为内置版）。"""
+    """向运行中的桌面宠物发送一个或多个控制命令（若检测到旧版外部进程会自动无缝切换为内置版）。"""
     hwnd = get_pet_hwnd()
     if hwnd and not is_bundled_pet_responsive(hwnd):
         # 外部旧版进程未支持 WM_COMMAND 遥控，平滑切换为内置桌宠实例

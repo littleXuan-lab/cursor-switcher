@@ -55,7 +55,7 @@ def enable_hidpi() -> None:
 class CursorSwitcherApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("一键更换鼠标样式 & 顾晴雪桌宠 · Cursor Switcher")
+        self.title("一键更换鼠标样式 & 桌面宠物 · Cursor Switcher")
         self.geometry("1280x840")
         self.minsize(1100, 740)
         self.configure(bg=BG_APP)
@@ -144,11 +144,11 @@ class CursorSwitcherApp(tk.Tk):
             bg=BG_SURFACE,
         ).pack(side="left")
 
-        # 顶层视图切换：鼠标样式 / 顾晴雪桌宠
+        # 顶层视图切换：鼠标样式 / 桌面宠物
         nav_wrap = tk.Frame(title_row, bg=BG_SUBTLE, padx=3, pady=3)
         nav_wrap.pack(side="left", padx=(12, 8))
         self._nav_btns: Dict[str, tk.Button] = {}
-        for vkey, vlabel in (("cursor", "🖱 鼠标样式"), ("pet", "🐾 顾晴雪桌宠")):
+        for vkey, vlabel in (("cursor", "🖱 鼠标样式"), ("pet", "🐾 桌面宠物")):
             nb = tk.Button(
                 nav_wrap,
                 text=vlabel,
@@ -176,7 +176,7 @@ class CursorSwitcherApp(tk.Tk):
 
         tk.Label(
             left_box,
-            text="23 套鼠标主题一键秒换 · 内置顾晴雪 60FPS 桌宠与一键套装联动",
+            text="23 套鼠标主题一键秒换 · 内置 60FPS 桌面宠物与一键套装联动",
             font=(FONT_FAMILY, 8),
             fg=TEXT_MUTED,
             bg=BG_SURFACE,
@@ -249,7 +249,7 @@ class CursorSwitcherApp(tk.Tk):
         )
         self.restore_btn.pack(side="left")
 
-        # 2. 主内容容器（在「鼠标样式」与「顾晴雪桌宠」两页之间切换）
+        # 2. 主内容容器（在「鼠标样式」与「桌面宠物」两页之间切换）
         self.page_host = tk.Frame(self, bg=BG_APP)
         self.page_host.pack(fill="both", expand=True)
 
@@ -325,7 +325,7 @@ class CursorSwitcherApp(tk.Tk):
 
         self._build_inspector()
 
-        # 页面 B：顾晴雪桌宠控制台
+        # 页面 B：桌面宠物控制台
         self.pet_page = tk.Frame(self.page_host, bg=BG_APP)
         self._build_pet_page()
         self._update_nav_styles()
@@ -992,7 +992,7 @@ class CursorSwitcherApp(tk.Tk):
         self.status_label.configure(text=msg)
 
     # ==========================================================================
-    # 顾晴雪独立桌宠控制台页面 & 一键套装联动
+    # 桌面宠物控制台页面 & 一键套装联动
     # ==========================================================================
 
     def _switch_view(self, view: str) -> None:
@@ -1017,7 +1017,7 @@ class CursorSwitcherApp(tk.Tk):
         if pb.is_pet_running():
             self._switch_view("pet")
             pb.wake_pet()
-            self._set_status("👋 已唤起桌上的顾晴雪，并打开桌宠控制台。")
+            self._set_status("👋 已唤起桌面宠物，并打开桌宠控制台。")
         else:
             self._pet_start()
             self._switch_view("pet")
@@ -1045,7 +1045,7 @@ class CursorSwitcherApp(tk.Tk):
         hero_top = tk.Frame(hero, bg=BG_SURFACE)
         hero_top.pack(fill="x")
 
-        # 顾晴雪立绘缩略图
+        # 桌面宠物立绘缩略图
         portrait_lbl = tk.Label(
             hero_top, bg="#eff6ff", width=102, height=102,
             highlightbackground="#bfdbfe", highlightthickness=1,
@@ -1061,9 +1061,9 @@ class CursorSwitcherApp(tk.Tk):
                 self._pet_portrait = ImageTk.PhotoImage(canvas)
                 portrait_lbl.configure(image=self._pet_portrait)
             except Exception:
-                portrait_lbl.configure(text="顾晴雪", font=(FONT_FAMILY, 12, "bold"), fg=PRIMARY)
+                portrait_lbl.configure(text="桌面宠物", font=(FONT_FAMILY, 11, "bold"), fg=PRIMARY)
         else:
-            portrait_lbl.configure(text="顾晴雪", font=(FONT_FAMILY, 12, "bold"), fg=PRIMARY)
+            portrait_lbl.configure(text="桌面宠物", font=(FONT_FAMILY, 11, "bold"), fg=PRIMARY)
 
         hero_info = tk.Frame(hero_top, bg=BG_SURFACE)
         hero_info.pack(side="left", fill="both", expand=True)
@@ -1072,7 +1072,7 @@ class CursorSwitcherApp(tk.Tk):
         name_line.pack(fill="x")
         tk.Label(
             name_line,
-            text="顾晴雪 · 独立桌宠",
+            text="桌面宠物 · 60FPS Live2D",
             font=(FONT_FAMILY, 12, "bold"),
             fg=TEXT_PRIMARY,
             bg=BG_SURFACE,
@@ -1270,7 +1270,7 @@ class CursorSwitcherApp(tk.Tk):
                 bd=0,
                 pady=7,
                 cursor="hand2",
-                command=lambda cmd=ocmd, name=olabel: self._pet_cmd([cmd], f"👗 顾晴雪已换装：{name}"),
+                command=lambda cmd=ocmd, name=olabel: self._pet_cmd([cmd], f"👗 桌面宠物已换装：{name}"),
             )
             ob.grid(row=r, column=c, sticky="ew", padx=3, pady=3)
             outfit_grid.grid_columnconfigure(c, weight=1, uniform="o_col")
@@ -1427,12 +1427,12 @@ class CursorSwitcherApp(tk.Tk):
         cfg = pb.read_pet_config()
 
         if running:
-            self._nav_btns["pet"].configure(text="🐾 顾晴雪桌宠 ●")
+            self._nav_btns["pet"].configure(text="🐾 桌面宠物 ●")
             self.pet_status_pill.configure(text="🟢 运行中", bg=SUCCESS_BG, fg="#047857")
             self.pet_start_btn.configure(text="👋 唤起招手")
             self.pet_stop_btn.configure(state="normal")
         else:
-            self._nav_btns["pet"].configure(text="🐾 顾晴雪桌宠")
+            self._nav_btns["pet"].configure(text="🐾 桌面宠物")
             self.pet_status_pill.configure(text="⚪ 未启动", bg=BG_SUBTLE, fg=TEXT_MUTED)
             self.pet_start_btn.configure(text="▶ 启动桌宠")
             self.pet_stop_btn.configure(state="disabled")
@@ -1485,25 +1485,25 @@ class CursorSwitcherApp(tk.Tk):
         else:
             ok = pb.start_pet(wait_ready=True)
         if ok:
-            self._set_status("🐾 顾晴雪桌宠已启动！拖动可自由摆放，右键也有快捷菜单。")
+            self._set_status("🐾 桌面宠物已启动！拖动可自由摆放，右键也有快捷菜单。")
         else:
             self._set_status("⚠️ 桌宠启动超时，请检查是否已安装 numpy 与 opencv-python。")
         self.after(250, self._refresh_pet_ui)
 
     def _pet_stop(self) -> None:
         pb.stop_pet()
-        self._set_status("⏹ 已关闭顾晴雪桌宠。")
+        self._set_status("⏹ 已关闭桌面宠物。")
         self.after(250, self._refresh_pet_ui)
 
     def _pet_wake(self) -> None:
         pb.wake_pet()
-        self._set_status("👋 已唤起顾晴雪桌宠！")
+        self._set_status("👋 已唤起桌面宠物！")
         self.after(250, self._refresh_pet_ui)
 
     def _pet_restart_bundled(self) -> None:
         ok = pb.restart_with_bundled_pet()
         if ok:
-            self._set_status("🔄 已切换运行内置版顾晴雪桌宠，所有联动遥控指令已就绪。")
+            self._set_status("🔄 已切换运行内置版桌面宠物，所有联动遥控指令已就绪。")
         else:
             self._set_status("⚠️ 重启内置桌宠失败。")
         self.after(300, self._refresh_pet_ui)
@@ -1522,7 +1522,7 @@ class CursorSwitcherApp(tk.Tk):
         target_theme = next((t for t in self.themes if t.id == cid), None)
         if target_theme:
             self._apply_theme(target_theme)
-        # 2. 同步切换顾晴雪桌宠为 Bongo 桌台 + 对应服装 + 对应桌台皮肤
+        # 2. 同步切换桌面宠物为 Bongo 桌台 + 对应服装 + 对应桌台皮肤
         cmds = [
             pb.IDM_VIEW_BONGO_DESK,
             int(combo["outfit_cmd"]),
@@ -1530,7 +1530,7 @@ class CursorSwitcherApp(tk.Tk):
         ]
         ok = pb.send_pet_commands(cmds, auto_start=True)
         if ok:
-            self._set_status(f"✨ 已同步应用「{combo['name']}」：鼠标样式 + 顾晴雪服装 + 桌台皮肤全部就位！")
+            self._set_status(f"✨ 已同步应用「{combo['name']}」：鼠标样式 + 桌宠服装 + 桌台皮肤全部就位！")
             self.after(350, self._refresh_pet_ui)
         else:
             self._set_status(f"✅ 已切换鼠标样式，但桌宠未能响应，请先点击「启动桌宠」。")

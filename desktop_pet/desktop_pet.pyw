@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-顾晴雪 · Windows 独立透明桌面宠物 (Standalone .codex-pet Runner)
+桌面宠物 · Windows 独立透明桌面宠物 (Standalone .codex-pet Runner)
 - 原生 Win32 WS_EX_LAYERED + UpdateLayeredWindow 32-bit 预乘 Alpha 逐像素透明渲染（无锯齿、零绿边、透明区域原生鼠标穿透）
 - 高 DPI 感知 (Per-Monitor V2) + 多屏任务栏自动贴合 (MonitorFromPoint)
 - 完整支持 .codex-pet (V2 1536x2288 11行 73帧含16向眼神追踪 / V1 1536x1872 9行)
@@ -387,7 +387,7 @@ IDM_HOME = 4001
 IDM_LOAD_PET = 4002
 IDM_EXIT = 4099
 
-# In-character Gu Qingxue lines (tsundere, cool, iced Americano, frost)
+# In-character desktop pet lines
 LINES_CLICK = [
     "……找我有事？",
     "冰美式没加糖，才不是专门给你留的。",
@@ -419,7 +419,7 @@ LINES_COMBO = [
     "再敲这么快我电脑都要结霜了！",
 ]
 LINES_WELCOME = [
-    "顾晴雪报到！打字或点鼠标我会同步跟着敲哦。",
+    "桌面宠物报到！打字或点鼠标我会同步跟着敲哦。",
 ]
 
 # ---------------------------------------------------------------------------
@@ -993,8 +993,7 @@ class DesktopPetApp:
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
         nid.uCallbackMessage = WM_TRAYICON
         nid.hIcon = self.hicon or 0
-        name = self.manifest.get("displayName", "顾晴雪")
-        nid.szTip = f"{name} · 独立桌宠（左键互动 / 右键菜单）"[:127]
+        nid.szTip = "桌面宠物（左键互动 / 右键菜单）"[:127]
         shell32.Shell_NotifyIconW(action, ctypes.byref(nid))
 
     def show_bubble(self, text: str, duration: float = 3.2):
@@ -1160,7 +1159,7 @@ class DesktopPetApp:
                 self.last_key_label = triggered_label
                 self.last_key_until = now + 0.75
 
-            # Map key zone directly to Gu Qingxue's laptop typing poses (Row 7: f0..f5)!
+            # Map key zone directly to laptop typing poses (Row 7: f0..f5)!
             # - Enter / Space ('S'): decisive index-finger smash (f3) + punchier bounce!
             # - Left-hand keys ('L'): alternating left-side tap (f1 / f4)
             # - Right-hand keys ('R') or Mouse: brisk right-side / sparkle tap (f2 / f4)
@@ -1428,7 +1427,7 @@ class DesktopPetApp:
                 nx = (pt.x - wa_l) / max(1.0, float(wa_r - wa_l))
                 ny = (pt.y - wa_t) / max(1.0, float(wa_b - wa_t))
                 self.bongo_desk.update_cursor_norm(nx, ny, moved, dt)
-                # Compute smooth relative cursor vector from Gu Qingxue's head for 2.5D Live2D eye/head tracking!
+                # Compute smooth relative cursor vector from head for 2.5D Live2D eye/head tracking!
                 head_x = self.pos_x + self.canvas_w * 0.51
                 head_y = self.pos_y + 150.0 * self.cfg["scale"]
                 look_tx = max(-1.0, min(1.0, (pt.x - head_x) / 480.0))
@@ -1719,14 +1718,13 @@ class DesktopPetApp:
         user32.AppendMenuW(skin_menu, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(skin_menu, MF_STRING, IDM_SKIN_NEXT, "一键换下一套桌台皮肤")
 
-        name = self.manifest.get("displayName", "顾晴雪")
         user32.AppendMenuW(menu, MF_POPUP, ctypes.cast(view_menu, ctypes.c_void_p).value, "✨ 桌宠形态切换")
         if is_desk:
-            user32.AppendMenuW(menu, MF_POPUP, ctypes.cast(outfit_menu, ctypes.c_void_p).value, "👗 晴雪换装衣橱（7 套实装）")
+            user32.AppendMenuW(menu, MF_POPUP, ctypes.cast(outfit_menu, ctypes.c_void_p).value, "👗 角色换装衣橱（7 套实装）")
             user32.AppendMenuW(menu, MF_POPUP, ctypes.cast(skin_menu, ctypes.c_void_p).value, "🎨 桌台 / 键盘 / 鼠标换肤")
         user32.AppendMenuW(menu, MF_POPUP, ctypes.cast(bongo_menu, ctypes.c_void_p).value, "⌨ BongoCat 键鼠映射")
         if not is_desk:
-            user32.AppendMenuW(menu, MF_POPUP, ctypes.cast(act_menu, ctypes.c_void_p).value, f"❄ {name}动作")
+            user32.AppendMenuW(menu, MF_POPUP, ctypes.cast(act_menu, ctypes.c_void_p).value, "❄ 桌宠动作")
             user32.AppendMenuW(menu, MF_POPUP, ctypes.cast(mode_menu, ctypes.c_void_p).value, "活动范围 / 停放模式")
         user32.AppendMenuW(menu, MF_POPUP, ctypes.cast(scale_menu, ctypes.c_void_p).value, "显示大小")
         user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
@@ -2132,7 +2130,7 @@ class DesktopPetApp:
 
     def run(self):
         hinst = kernel32.GetModuleHandleW(None)
-        cls_name = "GuQingxueStandalonePetWndClass"
+        cls_name = "CursorSwitcherDesktopPetWndClass"
 
         wc = WNDCLASSEXW()
         wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
@@ -2152,7 +2150,7 @@ class DesktopPetApp:
             ex_style |= WS_EX_TOPMOST
 
         self.hwnd = user32.CreateWindowExW(
-            ex_style, cls_name, "顾晴雪 · 独立桌宠",
+            ex_style, cls_name, "桌面宠物",
             WS_POPUP | WS_VISIBLE,
             int(round(self.pos_x)), int(round(self.pos_y)),
             self.canvas_w, self.canvas_h,
@@ -2183,13 +2181,15 @@ def resolve_default_pet_path() -> str:
         return os.path.abspath(sys.argv[1])
     here = os.path.dirname(os.path.abspath(__file__))
     candidates = [
-        os.path.join(here, "gu-qingxue.codex-pet"),
-        os.path.expanduser(r"~\.codex\pets\gu-qingxue"),
+        os.path.join(here, "default.codex-pet"),
     ]
+    for fn in sorted(os.listdir(here)):
+        if fn.lower().endswith(".codex-pet"):
+            candidates.append(os.path.join(here, fn))
     for c in candidates:
         if os.path.exists(c):
             return c
-    raise FileNotFoundError("未找到 gu-qingxue.codex-pet 或本地已安装桌宠目录")
+    raise FileNotFoundError("未找到 default.codex-pet 桌宠资源包")
 
 
 def main():
@@ -2203,9 +2203,9 @@ def main():
             pass
 
     # Single-instance guard: wake up existing pet instead of duplicating
-    mutex = kernel32.CreateMutexW(None, False, "Global\\GuQingxueStandaloneDesktopPetMutex")
+    mutex = kernel32.CreateMutexW(None, False, "Global\\CursorSwitcherDesktopPetMutex")
     if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
-        existing = user32.FindWindowW("GuQingxueStandalonePetWndClass", None)
+        existing = user32.FindWindowW("CursorSwitcherDesktopPetWndClass", None)
         if existing:
             user32.PostMessageW(existing, WM_WAKEUP, 0, 0)
         return

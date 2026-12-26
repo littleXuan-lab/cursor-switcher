@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Gu Qingxue · Hand-Drawn Cute Bongo-Cat Desk Mode v2 (100% Real Artist-Drawn Arms & 5-Fingered Hands + 5 Desk Skins!)
+Desktop Pet · Hand-Drawn Cute Bongo-Cat Desk Mode v2 (100% Real Artist-Drawn Arms & 5-Fingered Hands + 5 Desk Skins!)
 - ZERO procedural sausage-pipe arms! Uses real artist-drawn Blue Archive SD sleeves, folds, navy cuffs & 5-fingered hands!
 - Compact, cozy, chunky rounded 3-row anime mechanical keyboard + standalone gliding wireless mouse + custom desk drink!
 - 5 complete 4x SSAA hand-drawn desk themes/skins:
@@ -317,7 +317,7 @@ for _ri, _row in enumerate(CUSTOM_65_ROWS):
 
 
 # ---------------------------------------------------------------------------
-# Compact Cute Desk Perspective (tight around Gu Qingxue's real hands!)
+# Compact Cute Desk Perspective (tight around the character's real hands!)
 # u: 0..326 left->right along desk; v: 0..84 back->front across tabletop
 # ---------------------------------------------------------------------------
 def desk_pt(u: float, v: float, ss: float = 1.0):
@@ -773,7 +773,7 @@ def build_mouse_sprite(skin: dict, state: str = "idle") -> Image.Image:
 
 
 def draw_slap_sparks(draw: ImageDraw.ImageDraw, cx: float, cy: float, side: str, skin: dict, scale: float):
-    """Tiny crisp anime cel-shaded tap lines right next to Gu Qingxue's real 5-fingered hand!"""
+    """Tiny crisp anime cel-shaded tap lines right next to the character's real 5-fingered hand!"""
     s = scale
     dir_x = -1 if side == "L" else 1
     for idx, (ox, oy, ang) in enumerate([(dir_x * 11, -7, -26), (dir_x * 14, 0, 4), (dir_x * 10, 7, 32)]):
@@ -1057,7 +1057,7 @@ class BongoDeskRenderer:
             self._keys_pm[kid] = (int(round(kx * s)), int(round(ky * s)), to_premul_u8(np.array(sc_k)))
 
     def notify_key_hit(self, vis_vk: int, side: str, now: float, kps: float = 0.0):
-        """Aim Gu Qingxue's REAL 5-fingered left/right hand directly onto the exact pressed keycap!"""
+        """Aim the character's REAL 5-fingered left/right hand directly onto the exact pressed keycap!"""
         kid = VK_TO_CHUNKY_ID.get(vis_vk, "W")
         kx, ky = self._key_centers.get(kid, (118.0, 254.0))
 
@@ -1116,7 +1116,7 @@ class BongoDeskRenderer:
         self.live2d.phys.impulse_tap(0.65, "R")
 
     def update_cursor_norm(self, nx: float, ny: float, moved: bool, dt: float):
-        """Glide the wireless mouse smoothly across the stitched mousepad & pull Gu Qingxue's REAL right hand with it!"""
+        """Glide the wireless mouse smoothly across the stitched mousepad & pull the character's REAL right hand with it!"""
         nx = max(0.0, min(1.0, nx))
         ny = max(0.0, min(1.0, ny))
         self.target_mouse_u = 232.0 + nx * 38.0
