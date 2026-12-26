@@ -1,6 +1,6 @@
 """
-一键更换鼠标样式 · Windows 桌面端程序
-无需重启资源管理器，点击卡片即可实时切换整套 Windows 鼠标光标样式。
+灵动桌面 · DeskVibe
+Windows 桌面美化二合一工具：25 套鼠标主题一键秒换 + 内置 60FPS 桌面宠物与套装联动。
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ def enable_hidpi() -> None:
 class CursorSwitcherApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("一键更换鼠标样式 & 桌面宠物 · Cursor Switcher")
+        self.title("灵动桌面 · DeskVibe")
         self.geometry("1280x840")
         self.minsize(1100, 740)
         self.configure(bg=BG_APP)
@@ -138,7 +138,7 @@ class CursorSwitcherApp(tk.Tk):
         title_row.pack(anchor="w")
         tk.Label(
             title_row,
-            text="一键换标 · 桌宠",
+            text="灵动桌面",
             font=(FONT_FAMILY, 13, "bold"),
             fg=TEXT_PRIMARY,
             bg=BG_SURFACE,
@@ -176,7 +176,7 @@ class CursorSwitcherApp(tk.Tk):
 
         tk.Label(
             left_box,
-            text="23 套鼠标主题一键秒换 · 内置 60FPS 桌面宠物与一键套装联动",
+            text="25 套鼠标主题一键秒换 · 内置 60FPS 桌面宠物与一键套装联动",
             font=(FONT_FAMILY, 8),
             fg=TEXT_MUTED,
             bg=BG_SURFACE,
@@ -539,11 +539,12 @@ class CursorSwitcherApp(tk.Tk):
 
     def _reload_themes(self, select_first: bool = False, select_id: Optional[str] = None) -> None:
         disk_themes = ce.load_themes_from_dir(THEMES_DIR)
+        featured_oc = [t for t in disk_themes if t.id in ("builtin_01_qingxue", "builtin_02_qianxiao")]
+        other_builtin = [t for t in disk_themes if t.category == "builtin" and t.id not in ("builtin_01_qingxue", "builtin_02_qianxiao")]
         opensource = [t for t in disk_themes if t.category == "opensource"]
-        builtin = [t for t in disk_themes if t.category == "builtin"]
         custom = [t for t in disk_themes if t.category == "custom"]
         system = ce.get_system_themes()
-        self.themes = opensource + builtin + custom + system
+        self.themes = featured_oc + opensource + other_builtin + custom + system
         self._detect_active_theme()
         self._update_tab_counts()
         self._render_cards()

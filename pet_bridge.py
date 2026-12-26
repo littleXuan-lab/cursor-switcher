@@ -119,28 +119,28 @@ TOGGLES: List[Tuple[str, str, int]] = [
 # 「鼠标样式 + 桌宠服装 + 手绘桌台」一键套装联动
 THEME_COMBOS: List[Dict[str, object]] = [
     {
+        "name": "❄ 晴雪初雪套装",
+        "desc": "晴雪 Q 版光标 + 初雪毛衣 + 雪中客冰晶桌台",
+        "accent": "#0ea5e9",
+        "cursor_id": "builtin_01_qingxue",
+        "outfit_cmd": IDM_OUTFIT_CHUXUE,
+        "skin_cmd": IDM_SKIN_ICE,
+    },
+    {
+        "name": "🎀 千筱樱粉套装",
+        "desc": "千筱 Q 版光标 + 樱粉女仆装 + 樱雪初晴桌台",
+        "accent": "#ec4899",
+        "cursor_id": "builtin_02_qianxiao",
+        "outfit_cmd": IDM_OUTFIT_SAKURA_MAID,
+        "skin_cmd": IDM_SKIN_SAKURA,
+    },
+    {
         "name": "⚡ 极夜赛博套装",
         "desc": "赛博霓虹光标 + 极夜赛博装 + 极夜霓虹桌台",
         "accent": "#06b6d4",
         "cursor_id": "builtin_cyber_neon",
         "outfit_cmd": IDM_OUTFIT_CYBER,
         "skin_cmd": IDM_SKIN_MIDNIGHT,
-    },
-    {
-        "name": "🌸 樱花甜粉套装",
-        "desc": "樱花奶霜光标 + 樱粉女仆装 + 樱雪初晴桌台",
-        "accent": "#ec4899",
-        "cursor_id": "builtin_sakura_cream",
-        "outfit_cmd": IDM_OUTFIT_SAKURA_MAID,
-        "skin_cmd": IDM_SKIN_SAKURA,
-    },
-    {
-        "name": "❄ 冰晶初雪套装",
-        "desc": "冰蓝星辰光标 + 初雪毛衣 + 雪中客冰晶桌台",
-        "accent": "#0ea5e9",
-        "cursor_id": "builtin_frost_crystal",
-        "outfit_cmd": IDM_OUTFIT_CHUXUE,
-        "skin_cmd": IDM_SKIN_ICE,
     },
     {
         "name": "🍵 森系抹茶套装",

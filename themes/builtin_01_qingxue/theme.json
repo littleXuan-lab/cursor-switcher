@@ -1,0 +1,25 @@
+{
+  "id": "builtin_01_qingxue",
+  "name": "晴雪 · 冰晶Q版",
+  "description": "晴雪全套 15 角色 Q 版表情光标，清透冰晶尖角指针 + 专属表情",
+  "category": "builtin",
+  "accent": "#0ea5e9",
+  "preview_bg": "#f0f9ff",
+  "cursors": {
+    "Arrow": "Arrow.cur",
+    "Help": "Help.cur",
+    "AppStarting": "AppStarting.cur",
+    "Wait": "Wait.cur",
+    "Crosshair": "Crosshair.cur",
+    "IBeam": "IBeam.cur",
+    "NWPen": "NWPen.cur",
+    "No": "No.cur",
+    "SizeNS": "SizeNS.cur",
+    "SizeWE": "SizeWE.cur",
+    "SizeNWSE": "SizeNWSE.cur",
+    "SizeNESW": "SizeNESW.cur",
+    "SizeAll": "SizeAll.cur",
+    "UpArrow": "UpArrow.cur",
+    "Hand": "Hand.cur"
+  }
+}
