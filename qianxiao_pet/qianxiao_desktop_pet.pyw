@@ -450,6 +450,11 @@ class QianxiaoPetApp(PatrolMixin):
 
     def __init__(self):
         self.base_dir = os.path.dirname(os.path.abspath(__file__))
+        root = os.path.dirname(self.base_dir)
+        if root not in sys.path:
+            sys.path.append(root)
+        from pet_motion import PetMotion
+        self.motion = PetMotion("qianxiao", time.perf_counter())
         if self.base_dir not in sys.path:
             sys.path.insert(0, self.base_dir)
         from bongo_desk_mode import BongoDeskRenderer
@@ -630,6 +635,9 @@ class QianxiaoPetApp(PatrolMixin):
     def _poll_global_input(self, now: float):
         if not self.cfg.get("keymap_enabled", True):
             self.prev_vks_down.clear()
+            self.prev_lmb = self.prev_rmb = False
+            self.recent_hits.clear()
+            self.desk_key_glow.clear()
             return
 
         curr_down = set()
@@ -719,13 +727,15 @@ class QianxiaoPetApp(PatrolMixin):
         elif self.bubble_text:
             self.bubble_text = ""
 
+        desk = not self.roaming
         pt = POINT()
-        moved = False
+        point = (pt.x, pt.y) if user32.GetCursorPos(ctypes.byref(pt)) else None
+        moved = bool(point and math.dist(point, self._prev_cursor_xy) > 3)
+        if moved:
+            self._prev_cursor_xy = point
+        self.motion.update(self, now, dt, point, moved, desk)
         look_tx, look_ty = 0.0, 0.0
-        if user32.GetCursorPos(ctypes.byref(pt)):
-            if math.hypot(pt.x - self._prev_cursor_xy[0], pt.y - self._prev_cursor_xy[1]) > 3:
-                moved = True
-                self._prev_cursor_xy = (pt.x, pt.y)
+        if point:
             wa_l, wa_t, wa_r, wa_b = get_work_area_for_point(pt.x, pt.y)
             nx = (pt.x - wa_l) / max(1.0, float(wa_r - wa_l))
             ny = (pt.y - wa_t) / max(1.0, float(wa_b - wa_t))
@@ -740,6 +750,8 @@ class QianxiaoPetApp(PatrolMixin):
             return
         kps = len(self.recent_hits) / 1.5
         forced_expr = self.desk_expr_override if (self.desk_expr_override and now < self.desk_expr_until) else None
+        look_tx, look_ty = self.motion.gaze(look_tx, look_ty, self.cfg.get("eye_tracking", True))
+        forced_expr = self.motion.expression or forced_expr
         talking = bool(self.bubble_text and bubble_alpha > 0.35)
         clicking_now = self.prev_lmb or self.prev_rmb or (now < self.lmb_glow_until) or (now < self.rmb_glow_until)
 
@@ -865,6 +877,7 @@ class QianxiaoPetApp(PatrolMixin):
     def _handle_command(self, cmd: int):
         # DeskVibe life events are transient in both desk and patrol views.
         if 5001 <= cmd <= 5005:
+            self.motion.play({5001: "pat", 5003: "hello", 5005: "hello"}.get(cmd, "notice"), time.perf_counter())
             state, expression, line = {
                 5001: ("waving", "wink", "嘿嘿，最喜欢摸头啦～"),
                 5002: ("working", "focus", "千筱去打工啦！"),
@@ -1029,6 +1042,8 @@ class QianxiaoPetApp(PatrolMixin):
                 self.desk_expr_override = "wink"
                 self.desk_expr_until = time.perf_counter() + 1.4
                 self.show_bubble(random.choice(LINES_DROP), 2.4)
+            elif self.motion.click(self, time.perf_counter(), not self.roaming):
+                return 0
             else:
                 self.desk_expr_override = "wink" if (self.click_count % 2 == 0) else "happy"
                 self.desk_expr_until = time.perf_counter() + 1.8
@@ -1038,6 +1053,7 @@ class QianxiaoPetApp(PatrolMixin):
                 self.show_bubble(random.choice(LINES_CLICK), 2.8)
             return 0
         elif msg == WM_LBUTTONDBLCLK:
+            self.motion.play("surprise", time.perf_counter())
             self.mouse_down = False
             self.dragging = False
             user32.ReleaseCapture()

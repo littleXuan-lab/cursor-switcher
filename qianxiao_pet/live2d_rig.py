@@ -155,6 +155,7 @@ class Live2DPhysics:
         self.eye_y = 0.0
 
         # Continuous smooth eyelids (0.0=closed .. 1.0=open)
+        self.motion = None
         self.eye_open_L = 1.0
         self.eye_open_R = 1.0
         self.next_blink_t = time.perf_counter() + 2.6
@@ -196,6 +197,8 @@ class Live2DPhysics:
         tx = max(-1.0, min(1.0, look_tx + idle_x))
         ty = max(-1.0, min(1.0, look_ty + idle_y))
         tz = tx * 4.4 + math.sin(now * 0.95) * 1.1  # subtle cute tilt in degrees!
+        if self.motion:
+            tz += self.motion.tilt
 
         k_h, d_h = 68.0, 12.5
         self.head_vx += ((tx - self.head_x) * k_h - self.head_vx * d_h) * dt
@@ -229,6 +232,8 @@ class Live2DPhysics:
                 self.blink_phase = -1.0
                 self.next_blink_t = now + random.uniform(2.8, 5.4)
 
+        if self.motion:
+            blink_val *= 1.0 - self.motion.lids
         tgt_L = blink_val
         tgt_R = 0.0 if target_wink else blink_val
         el = min(1.0, dt * 24.0)
@@ -504,7 +509,7 @@ class Live2DCharacterRig:
 
         breath = math.sin(now * 1.95)
         breath_y = -1.4 * breath * sc
-        tap_y = p.bounce_y * sc
+        tap_y = (p.bounce_y + (p.motion.lift if p.motion else 0.0)) * sc
         lean_px = max(-9.5, min(9.5, torso_lean_x)) * sc
 
         # ------------------------------------------------------------------
@@ -548,6 +553,8 @@ class Live2DCharacterRig:
             arm_src_pm = self.s_arms_pm[ak]
             if mode == "up":
                 w_deg = (23 if side == 'L' else -23) + math.sin(now * 2.6 + (0.0 if side == "L" else 1.4)) * 3.8
+                if side == "L" and p.motion:
+                    w_deg += p.motion.wave
                 M_up = cv2.getRotationMatrix2D(s_src, w_deg, 1.0)
                 M_up[0, 2] += (s_dst[0] - s_src[0])
                 M_up[1, 2] += (s_dst[1] - s_src[1])

@@ -390,6 +390,7 @@ class Live2DPhysics:
         self.eye_y = 0.0
 
         # Continuous smooth eyelids (0.0=closed .. 1.0=open)
+        self.motion = None
         self.eye_open_L = 1.0
         self.eye_open_R = 1.0
         self.next_blink_t = time.perf_counter() + 2.6
@@ -438,6 +439,8 @@ class Live2DPhysics:
         tx = max(-1.0, min(1.0, look_tx + idle_x))
         ty = max(-1.0, min(1.0, look_ty + idle_y))
         tz = tx * 4.4 + math.sin(now * 0.95) * 1.1  # subtle cute tilt in degrees!
+        if self.motion:
+            tz += self.motion.tilt
 
         k_h, d_h = 68.0, 12.5
         self.head_vx += ((tx - self.head_x) * k_h - self.head_vx * d_h) * dt
@@ -471,6 +474,8 @@ class Live2DPhysics:
                 self.blink_phase = -1.0
                 self.next_blink_t = now + random.uniform(2.8, 5.4)
 
+        if self.motion:
+            blink_val *= 1.0 - self.motion.lids
         tgt_L = blink_val
         tgt_R = 0.0 if target_wink else blink_val
         el = min(1.0, dt * 24.0)
@@ -796,7 +801,11 @@ class Live2DCharacterRig:
             return out
 
         # 2. Continuous 60fps Eyelids, Blush & Dynamic Mouth strictly inside tight (rw x rh) face ROI!
-        ov = Image.new("RGBA", (rw, rh), (0, 0, 0, 0))
+        # Supersample eyelashes so closed eyes remain smooth at 75% scale.
+        sc *= 3
+        fx0 *= 3
+        fy0 *= 3
+        ov = Image.new("RGBA", (rw*3, rh*3), (0, 0, 0, 0))
         d = ImageDraw.Draw(ov)
         ink = (38, 52, 73, 255)
         skin_lid = (self.skin_col[0], self.skin_col[1], self.skin_col[2], 255)
@@ -811,7 +820,7 @@ class Live2DCharacterRig:
                 lid_y = (ecy - 11.5 * sc) + close_t * (11.5 * sc + eh_bot * 0.65)
                 d.rectangle([ecx - ew, ecy - eh_top, ecx + ew, lid_y], fill=skin_lid)
                 if open_v < 0.22:
-                    d.ellipse([ecx - ew * 0.95, ecy - eh_top * 0.85, ecx + ew * 0.95, ecy + eh_bot * 1.08], fill=skin_lid)
+                    d.ellipse([ecx - ew * 1.12, ecy - eh_top, ecx + ew * 1.12, ecy + eh_bot * 1.4], fill=skin_lid)
                 curve_dir = -1.0 if (mood_expr in ("wink", "happy") and open_v < 0.35) else 1.0
                 pts = []
                 for k in range(9):
@@ -825,10 +834,14 @@ class Live2DCharacterRig:
                 d.line([pts[0 if side_s < 0 else -1], (ox_end, oy_end)], fill=ink, width=max(2, int(round(2.4 * sc))))
 
         if blush:
+            tint = Image.new("RGBA", ov.size)
+            cheeks = ImageDraw.Draw(tint)
             for bx_raw in (134.0, 226.0):
                 bcx, bcy = bx_raw * sc - fx0, 169.0 * sc - fy0
                 rx, ry = 13.5 * sc, 6.2 * sc
-                d.ellipse([bcx - rx, bcy - ry, bcx + rx, bcy + ry], fill=(255, 134, 152, blush))
+                # Composite rather than cutting translucent holes through a closed eyelid.
+                cheeks.ellipse([bcx-rx,bcy-ry,bcx+rx,bcy+ry],fill=(255,134,152,blush))
+            ov.alpha_composite(tint)
 
         mcx, mcy = 180.0 * sc - fx0, 181.5 * sc - fy0
         m_open = self.phys.mouth_open
@@ -846,7 +859,7 @@ class Live2DCharacterRig:
             mw = 5.2 * sc
             d.arc([mcx - mw, mcy - 1.5 * sc, mcx + mw, mcy + 5.5 * sc], start=20, end=160, fill=ink, width=max(1, int(round(1.8 * sc))))
 
-        ov_pm = to_premul_u8(np.array(ov))
+        ov_pm = to_premul_u8(np.array(ov.resize((rw, rh), Image.Resampling.LANCZOS)))
         if resting:
             self._rest_face = (blush, ov_pm)
         premul_over_u8(face_sub, ov_pm)
@@ -1031,7 +1044,7 @@ class Live2DCharacterRig:
 
         breath = math.sin(now * 1.95)
         breath_y = -1.4 * breath * sc
-        tap_y = p.bounce_y * sc
+        tap_y = (p.bounce_y + (p.motion.lift if p.motion else 0.0)) * sc
         lean_px = max(-9.5, min(9.5, torso_lean_x)) * sc
 
         # ------------------------------------------------------------------
@@ -1075,6 +1088,8 @@ class Live2DCharacterRig:
             arm_src_pm = self.s_arms_pm[ak]
             if mode == "up":
                 w_deg = math.sin(now * 2.6 + (0.0 if side == "L" else 1.4)) * 3.8
+                if side == "L" and p.motion:
+                    w_deg += p.motion.wave
                 M_up = cv2.getRotationMatrix2D(s_src, w_deg, 1.0)
                 M_up[0, 2] += (s_dst[0] - s_src[0])
                 M_up[1, 2] += (s_dst[1] - s_src[1])

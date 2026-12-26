@@ -1135,9 +1135,10 @@ class BongoDeskRenderer:
     def should_draw(self, now: float, active: bool) -> bool:
         """Keep polling and simulating at full rate, skip only quiet desk redraws."""
         phys = self.live2d.phys
-        if active or min(phys.eye_open_L, phys.eye_open_R) < 0.98:
+        sleeping = phys.motion and phys.motion.sleeping
+        if active or (not sleeping and min(phys.eye_open_L, phys.eye_open_R) < 0.98):
             self._active_until = now + 0.35
-        if now >= self._active_until and now - self._last_draw < 0.045:
+        if now >= self._active_until and now - self._last_draw < (0.09 if sleeping else 0.045):
             return False
         self._last_draw = now
         return True
@@ -1224,6 +1225,8 @@ class BongoDeskRenderer:
         clicking = lmb_down or rmb_down or (now < lmb_glow_until) or (now < rmb_glow_until)
 
         left_poised = (now - self.left_last_hit_t) < 1.35 and self.left_last_hit_t > 0.0
+        if self.live2d.phys.motion and self.live2d.phys.motion.rest_hand:
+            left_poised = True
         left_mode = "slam" if left_slam else ("down" if (left_slap or left_poised) else "up")
         right_mode = "slam" if right_slam else "down"
 
@@ -1379,6 +1382,8 @@ class BongoDeskRenderer:
             self._paste_pm(canvas_pm, b_pm, bbx0, bby0)
 
         # Direct SIMD RGBA premul -> BGRA premul swap for Win32 UpdateLayeredWindow!
+        if self.live2d.phys.motion:
+            self.live2d.phys.motion.draw(canvas_pm, now, s)
         return cv2.cvtColor(canvas_pm, cv2.COLOR_RGBA2BGRA).tobytes()
 
     def render_pil(self, *args, **kwargs) -> Image.Image:

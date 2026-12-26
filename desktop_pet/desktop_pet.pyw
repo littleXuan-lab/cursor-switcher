@@ -713,6 +713,11 @@ def get_work_area_for_point(px: int, py: int):
 class DesktopPetApp:
     def __init__(self, pet_path: str):
         self.base_dir = os.path.dirname(os.path.abspath(__file__))
+        root = os.path.dirname(self.base_dir)
+        if root not in sys.path:
+            sys.path.append(root)
+        from pet_motion import PetMotion
+        self.motion = PetMotion("qingxue", time.perf_counter())
         self.config_path = os.path.join(self.base_dir, "config.json")
         self.cfg = {
             "scale": 1.0,
@@ -1093,6 +1098,9 @@ class DesktopPetApp:
         """Non-intrusive 60fps global keyboard & mouse state sampler for Bongo-Cat sync."""
         if not self.cfg.get("keymap_enabled", True):
             self.prev_vks_down.clear()
+            self.prev_lmb = self.prev_rmb = False
+            self.recent_hits.clear()
+            self.desk_key_glow.clear()
             return False
 
         curr_down = set()
@@ -1414,15 +1422,16 @@ class DesktopPetApp:
         elif self.bubble_text:
             self.bubble_text = ""
 
-        # === VIEW 1: True 60 FPS Live2D + Hand-Drawn Cute Desk + Big Keyboard + Gliding Wireless Mouse ===
-        if self._is_desk_view():
-            pt = POINT()
-            moved = False
-            look_tx, look_ty = 0.0, 0.0
-            if user32.GetCursorPos(ctypes.byref(pt)):
-                if math.hypot(pt.x - self._prev_cursor_xy[0], pt.y - self._prev_cursor_xy[1]) > 3:
-                    moved = True
-                    self._prev_cursor_xy = (pt.x, pt.y)
+        desk = self._is_desk_view()
+        pt = POINT()
+        point = (pt.x, pt.y) if user32.GetCursorPos(ctypes.byref(pt)) else None
+        moved = bool(point and math.dist(point, self._prev_cursor_xy) > 3)
+        if moved:
+            self._prev_cursor_xy = point
+        self.motion.update(self, now, dt, point, moved, desk)
+        look_tx, look_ty = 0.0, 0.0
+        if desk:
+            if point:
                 wa_l, wa_t, wa_r, wa_b = get_work_area_for_point(pt.x, pt.y)
                 nx = (pt.x - wa_l) / max(1.0, float(wa_r - wa_l))
                 ny = (pt.y - wa_t) / max(1.0, float(wa_b - wa_t))
@@ -1435,6 +1444,8 @@ class DesktopPetApp:
 
             kps = len(self.recent_hits) / 1.5
             forced_expr = self.desk_expr_override if (self.desk_expr_override and now < self.desk_expr_until) else None
+            look_tx, look_ty = self.motion.gaze(look_tx, look_ty, self.cfg.get("eye_tracking", True))
+            forced_expr = self.motion.expression or forced_expr
             talking = bool(self.bubble_text and bubble_alpha > 0.35)
 
             # Advance continuous 60fps Live2D breathing, 2.5D parallax, floating irises, eyelids, crystal & real-hand tracking!
@@ -1522,9 +1533,9 @@ class DesktopPetApp:
         else:
             # 2. Check live 16-dir global cursor eye-tracking (when resting & V2 atlas)
             use_look = False
-            if self.has_look_v2 and self.cfg.get("eye_tracking", True) and self.state in ("idle", "waiting"):
-                pt = POINT()
-                if user32.GetCursorPos(ctypes.byref(pt)):
+            if (self.has_look_v2 and self.cfg.get("eye_tracking", True)
+                    and self.state in ("idle", "waiting") and now - self.motion.last_activity < 3.5):
+                if point:
                     head_x = self.pos_x + self.canvas_w / 2.0
                     head_y = self.pos_y + self.bubble_pad + self.scaled_h * 0.36
                     dx = pt.x - head_x
@@ -1785,6 +1796,7 @@ class DesktopPetApp:
     def _handle_command(self, cmd: int):
         # DeskVibe life events are transient in both desk and patrol views.
         if 5001 <= cmd <= 5005:
+            self.motion.play({5001: "pat", 5003: "hello", 5005: "hello"}.get(cmd, "notice"), time.perf_counter())
             state, expression, line = {
                 5001: ("waving", "wink", "再摸一下就好啦。"),
                 5002: ("working", "focus", "开工！一会儿见。"),
@@ -2088,6 +2100,8 @@ class DesktopPetApp:
                     else:
                         self.pos_y = target_y
                         self.set_state("idle", random.uniform(4.0, 8.0))
+            elif self.motion.click(self, time.perf_counter(), self._is_desk_view()):
+                return 0
             else:
                 if self._is_desk_view():
                     self.desk_expr_override = "wink" if (self.click_count % 2 == 0) else "happy"
@@ -2103,6 +2117,7 @@ class DesktopPetApp:
                 self.show_bubble(random.choice(LINES_CLICK), 2.8)
             return 0
         elif msg == WM_LBUTTONDBLCLK:
+            self.motion.play("surprise", time.perf_counter())
             self.mouse_down = False
             self.dragging = False
             user32.ReleaseCapture()
