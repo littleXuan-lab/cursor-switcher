@@ -44,6 +44,7 @@ from ui_style import (
     SkyHeader,
     ThemeCard,
     box,
+    character_art,
     font,
     heading,
     icon,
@@ -406,8 +407,14 @@ class CursorSwitcherApp(tk.Tk):
         self.canvas.bind("<Configure>", self._on_canvas_resize)
         self.bind_all("<MouseWheel>", self._on_mousewheel)
         self.life = None
-        self.life_images = {}
-        self.after(1500, self._prepare_life)
+        from life_panel import illustrations
+
+        art = character_art(self)
+        self.life_images = {(pet, 56): art.get((pet, 56)) for pet in PET_NAMES}
+        loader = ThreadPoolExecutor(max_workers=1)
+        self._life_tiles = loader.submit(illustrations)
+        loader.shutdown(wait=False)
+        self.after(250, self._prepare_life)
         self.pet_page = self._make_page("pet")
         self._init_pet_state()
         self._update_nav_styles()
@@ -1033,12 +1040,25 @@ class CursorSwitcherApp(tk.Tk):
         self.pet_page.place(x=0, y=0, relwidth=1, relheight=1)
 
     def _prepare_life(self):
-        if self.life is not None or self.life_images or not self._presented:
+        if self._life_tiles is None:
             return
-        from life_panel import illustrations
+        if not self._life_tiles.done():
+            self.after(30, self._prepare_life)
+            return
+        tiles = self._life_tiles.result()
+        # Batch the native image uploads to keep the event loop responsive.
+        for _ in range(min(6, len(tiles))):
+            key, tile = tiles.popitem()
+            self.life_images[key] = ImageTk.PhotoImage(tile, master=self)
+        if tiles:
+            self.after(10, self._prepare_life)
+            return
+        self._life_tiles = None
+        if self.life is not None:
+            self.life.invalidate()
+            return
         from pet_life import SAVE, LifeStore
 
-        self.life_images = illustrations(self)
         if SAVE.exists():
             try:
                 store = LifeStore()

@@ -69,11 +69,17 @@ class WindowStartupTest(unittest.TestCase):
             for geometry in ("1100x740", "1280x840"):
                 ui.geometry(geometry + "+5000+5000")
                 self.settle()
-                self.assertEqual(len(panel.bounds), 18)
+                self.assertEqual(panel.page,"growth")
+                self.assertEqual(len(panel.bounds), 15)
                 for x, y, r, b in panel.bounds.values():
                     self.assertTrue(0 <= x < r <= panel.winfo_width())
                     self.assertTrue(0 <= y < b <= panel.winfo_height())
+            click("qianxiao","jobs",True)
+            self.assertEqual(panel.buttons["qianxiao","start","cake"].cget("state"),"disabled")
+            click("qianxiao","jobs",False)
             click("qianxiao", "start", "bakery")
+            click("qianxiao", "tab", "shop")
+            self.assertEqual(len(panel.bounds),23)
             click("qianxiao", "buy", "milk")
             click("qianxiao", "use", "milk")
             notify.assert_called_with("qianxiao", "eat")
@@ -95,6 +101,18 @@ class WindowStartupTest(unittest.TestCase):
             p = store.read()
             self.assertEqual((p["qianxiao"].love, p["qianxiao"].coins, p["qianxiao"].energy), (5, 57, 100))
             self.assertEqual((p["qingxue"].love, p["qingxue"].coins), (0, 60))
+            click("qianxiao","tab","growth")
+            click("qianxiao","train","craft")
+            deck = store.read()["qianxiao"].game["deck"]
+            for item in pet_life.SHOP:
+                for index,value in enumerate(deck):
+                    if value == item:
+                        click("qianxiao","flip",index)
+            self.assertTrue(store.read()["qianxiao"].chest_ready)
+            click("qianxiao","tab","growth")
+            click("qianxiao","chest","")
+            self.assertEqual(store.read()["qianxiao"].coins,102)
+            self.assertTrue(store.read()["qianxiao"].collected)
             apply_cursor.assert_not_called()
 
     def test_character_art_and_compact_controls(self):
@@ -113,8 +131,13 @@ class WindowStartupTest(unittest.TestCase):
         self.settle()
         self.assertIsNotNone(card.narrow_previews)
         # Complete the independent shop preload before checking every Pillow open.
-        ui._prepare_life()
+        deadline = time.monotonic() + 5
+        while ui._life_tiles is not None:
+            self.assertLess(time.monotonic(), deadline)
+            ui.update()
+            time.sleep(0.01)
         self.assertIn(("milk", 104), ui.life_images)
+        self.assertIn(("cards", 56), ui.life_images)
         with patch("ui_style.Image.open", side_effect=AssertionError("art decoded again")):
             ui._prepare_life()
             ui._switch_view("pet")

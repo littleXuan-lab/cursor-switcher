@@ -2,6 +2,7 @@
 
 import json
 import os
+import random
 import sqlite3
 import time
 from contextlib import closing
@@ -10,8 +11,32 @@ from pathlib import Path
 
 NAMES = {"qingxue": "顾晴雪", "qianxiao": "千筱"}
 SAVE = Path(os.getenv("LOCALAPPDATA", Path.home())) / "DeskVibe" / "life.sqlite3"
-BONDS = ((0, "初识"), (20, "熟悉"), (50, "好友"), (80, "知己"), (100, "挚友"))
+SKILLS = {"craft": "巧手", "ideas": "灵感", "voice": "表达"}
+XP_PER_LEVEL = 3
+MAX_LEVEL = 10
+DAILY_WINS = 3
+MAX_TURNS = 12
+DAILIES = {"claim": "领取一次薪酬", "use": "喂食或送礼一次", "win": "赢一次记忆挑战"}
 TOUCH_INTERVAL = 300
+
+
+@dataclass(frozen=True)
+class Bond:
+    threshold: int
+    name: str
+    pay: int
+    saving: int = 0
+    faster: int = 0
+    extra_xp: int = 0
+
+
+BONDS = (
+    Bond(0, "初识", 0),
+    Bond(20, "熟悉", 5),
+    Bond(50, "好友", 10, saving=10),
+    Bond(80, "知己", 15, saving=10, faster=10),
+    Bond(100, "挚友", 20, saving=10, faster=10, extra_xp=1),
+)
 
 
 @dataclass(frozen=True)
@@ -20,6 +45,28 @@ class Job:
     seconds: int
     cost: int
     coins: int
+    primary: str
+    secondary: str
+    xp: int
+    level: int = 0
+
+
+@dataclass(frozen=True)
+class Terms:
+    seconds: int
+    cost: int
+    pay: int
+    xp: int
+    skill_bonus: int
+    bond_bonus: int
+
+
+def percent(value, change):
+    return (value * (100 + change) + 50) // 100
+
+
+def local_day(now):
+    return time.strftime("%Y-%m-%d", time.localtime(now))
 
 
 @dataclass(frozen=True)
@@ -35,9 +82,12 @@ class Item:
 
 
 JOBS = {
-    "bakery": Job("面包店帮忙", 30, 8, 15),
-    "art": Job("插画约稿", 300, 18, 50),
-    "radio": Job("星夜电台", 1200, 32, 120),
+    "bakery": Job("面包店帮忙", 30, 8, 15, "craft", "voice", 1),
+    "art": Job("插画约稿", 300, 18, 50, "ideas", "craft", 2),
+    "radio": Job("星夜电台", 1200, 32, 120, "voice", "ideas", 3),
+    "cake": Job("庆典蛋糕师", 120, 12, 45, "craft", "ideas", 2, 3),
+    "gallery": Job("画展策划", 600, 22, 110, "ideas", "voice", 3, 3),
+    "concert": Job("演唱会主唱", 1800, 38, 240, "voice", "craft", 4, 3),
 }
 SHOP = {
     "bun": Item("猫咪面包", 10, 20, 1),
@@ -65,12 +115,107 @@ class Profile:
     wages: int = 0
     touch_at: int = 0
 
+    # Defaults keep legacy saves and their already agreed wages valid.
+    skills: dict = field(default_factory=dict)
+    contract: dict = field(default_factory=dict)
+    day: str = ""
+    tasks: list = field(default_factory=list)
+    wins: int = 0
+    collected: bool = False
+    game: dict = field(default_factory=dict)
+
     @property
     def rank(self):
-        return sum(self.love >= threshold for threshold, _ in BONDS) - 1
+        return sum(self.love >= b.threshold for b in BONDS) - 1
+
+    @property
+    def bond(self):
+        return BONDS[self.rank]
+
+    def level(self, skill):
+        return self.skills.get(skill, 0) // XP_PER_LEVEL
+
+    def gain(self, skill, xp):
+        before = self.skills.get(skill, 0)
+        self.skills[skill] = min(XP_PER_LEVEL * MAX_LEVEL, before + xp)
+        gained = self.skills[skill] - before
+        if not gained:
+            return f"{SKILLS[skill]}已满级"
+        extra = ""
+        if self.level(skill) > before // XP_PER_LEVEL:
+            extra = f"，升至 {self.level(skill)} 级"
+            for job in JOBS.values():
+                if job.primary == skill and before // XP_PER_LEVEL < job.level <= self.level(skill):
+                    extra += f"，解锁{job.name}"
+        return f"{SKILLS[skill]}经验 +{gained}{extra}"
 
     def wage(self, job):
-        return (job.coins * (100 + self.rank * 5) + 50) // 100
+        return self.quote(job).pay
+
+    def quote(self, job):
+        bonus = 5 * self.level(job.primary) + 2 * self.level(job.secondary)
+        bond = self.bond
+        return Terms(
+            percent(job.seconds, -bond.faster),
+            percent(job.cost, -bond.saving),
+            percent(job.coins, bonus + bond.pay),
+            job.xp + bond.extra_xp,
+            bonus,
+            bond.pay,
+        )
+
+    def agreed(self):
+        if self.contract:
+            return Terms(**self.contract)
+        # Jobs started in the previous version had no duration or energy bonus.
+        job = JOBS[self.job]
+        return Terms(job.seconds, job.cost, self.wages, job.xp, 0, 0)
+
+    def new_day(self, now):
+        today = local_day(now)
+        if today > self.day:
+            self.day = today
+            self.tasks = []
+            self.wins = 0
+            self.collected = False
+
+    def complete(self, task):
+        if task not in self.tasks:
+            self.tasks.append(task)
+
+    @property
+    def chest_ready(self):
+        return not self.collected and all(t in self.tasks for t in DAILIES)
+
+    def _flip(self, index):
+        game = self.game
+        if not game or game["result"] or index not in range(len(game["deck"])) or index in game["matched"]:
+            raise Unavailable("这张牌已翻开，换一张试试。")
+        cards = game["open"]
+        if len(cards) == 2:
+            cards.clear()
+        if index in cards:
+            raise Unavailable("请翻另一张牌。")
+        cards.append(index)
+        if len(cards) == 1:
+            return ""
+        game["turns"] += 1
+        pair = game["deck"][cards[0]] == game["deck"][cards[1]]
+        if pair:
+            game["matched"].extend(cards)
+            cards.clear()
+        if len(game["matched"]) == len(game["deck"]):
+            game["result"] = "win"
+            self.complete("win")
+            if self.wins >= DAILY_WINS:
+                return "配对成功！今日奖励已领完。"
+            self.wins += 1
+            self.coins += 10
+            return f"挑战成功！金币 +10，{self.gain(game['skill'], XP_PER_LEVEL)}。"
+        if game["turns"] == MAX_TURNS:
+            game["result"] = "loss"
+            return "次数用完了，再试一次吧。"
+        return ""
 
     def recover(self, now):
         # No recovery during work. Preserve partial minutes even across saves.
@@ -82,25 +227,55 @@ class Profile:
         return self.love < 100 or (item.energy and self.energy < 100)
 
     def act(self, pet, action, key, now):
+        self.new_day(now)
+        if action == "train":
+            if key not in SKILLS or (self.game and not self.game["result"]):
+                raise Unavailable("请先完成当前挑战。")
+            deck = list(SHOP) * 2
+            random.shuffle(deck)
+            self.game = {"deck": deck, "skill": key, "open": [], "matched": [], "turns": 0, "result": ""}
+            if self.wins >= DAILY_WINS:
+                return "自由练习开始，今日胜场奖励已领完。"
+            return f"{SKILLS[key]}训练开始！在 {MAX_TURNS} 回合内找出 6 对相同的图案。"
+        if action == "quit":
+            self.game = {}
+            return "已退出本局，未消耗奖励次数。"
+        if action == "flip":
+            return self._flip(key)
+        if action == "chest":
+            if not self.chest_ready:
+                raise Unavailable("今日宝箱暂不可领。")
+            self.collected = True
+            self.coins += 35
+            love = min(100 - self.love, 3)
+            self.love += love
+            return f"打开每日宝箱，金币 +35，好感 +{love}。"
         if action == "start":
             if self.job:
                 raise Unavailable("已有工作，结束并领薪后再接单吧。")
             job = JOBS[key]
-            if self.energy < job.cost:
+            if self.level(job.primary) < job.level:
+                raise Unavailable(f"{SKILLS[job.primary]}达到 {job.level} 级后解锁。")
+            terms = self.quote(job)
+            if self.energy < terms.cost:
                 raise Unavailable("体力不足，吃点东西或休息一会儿吧。")
-            self.energy -= job.cost
+            self.energy -= terms.cost
+            self.contract = asdict(terms)
             self.job = key
-            self.updated = self.due = now + job.seconds
-            self.wages = self.wage(job)
+            self.updated = self.due = now + terms.seconds
+            self.wages = terms.pay
             return f"接下了「{job.name}」，完成后可领 {self.wages} 金币。"
         if action == "claim":
             if not self.job or key != self.job or now < self.due:
                 raise Unavailable("这份工作暂无可领取的薪酬。")
             reward = self.wages
             self.coins += reward
+            growth = self.gain(JOBS[key].primary, self.agreed().xp)
+            self.complete("claim")
+            self.contract = {}
             self.wages = self.due = 0
             self.job = ""
-            return f"工作完成！已收到 {reward} 金币。"
+            return f"工作完成！金币 +{reward}，{growth}。"
         if action == "touch":
             if now < self.touch_at or self.love >= 100:
                 raise Unavailable("稍后再来摸摸头吧。")
@@ -119,6 +294,7 @@ class Profile:
         if action != "use" or not qty or not self.can_use(item):
             raise Unavailable("背包里没有这件物品，或属性已经满了。")
         self.inventory[key] -= 1
+        self.complete("use")
         health = min(100 - self.energy, item.energy)
         love = min(100 - self.love, item.affection(pet))
         self.energy += health
@@ -142,6 +318,7 @@ class LifeStore:
     def _load(db, pet, now):
         row = db.execute("SELECT data FROM profiles WHERE pet=?", (pet,)).fetchone()
         p = Profile(**json.loads(row[0])) if row else Profile(updated=now)
+        p.new_day(now)
         p.recover(now)
         return p
 
@@ -162,5 +339,5 @@ class LifeStore:
             result = profile.act(pet, action, key, now)
             db.execute("INSERT OR REPLACE INTO profiles VALUES (?,?)", (pet, json.dumps(asdict(profile))))
             if old_rank < profile.rank:
-                result += f" 达到「{BONDS[profile.rank][1]}」，新工作薪酬 +{profile.rank * 5}%。"
+                result += f" 达到「{profile.bond.name}」，新工作薪酬 +{profile.bond.pay}%。"
             return result
